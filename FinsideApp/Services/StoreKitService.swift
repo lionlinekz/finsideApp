@@ -55,12 +55,29 @@ final class StoreKitService {
             options.insert(.appAccountToken(appAccountToken))
         }
 
-        let result = try await product.purchase(options: options)
+        // Пока у продукта есть незавершённая транзакция, StoreKit возвращает её
+        // вместо новой покупки и не показывает окно оплаты.
+        await finishExpiredTransactions()
+
+        var result = try await product.purchase(options: options)
+        if case .success(let verification) = result {
+            let stale = try Self.checkVerified(verification)
+            if Self.isExpired(stale) {
+                await stale.finish()
+                result = try await product.purchase(options: options)
+            }
+        }
 
         switch result {
         case .success(let verification):
             let transaction = try Self.checkVerified(verification)
-            try await confirmWithServer(transaction)
+            guard !Self.isExpired(transaction) else {
+                await transaction.finish()
+                throw APIError.serverError("App Store вернул закончившуюся подписку. Попробуйте оформить ещё раз.")
+            }
+            guard try await confirmWithServer(transaction) else {
+                throw APIError.serverError("Покупка найдена, но подписка не активна. Попробуйте ещё раз или напишите в поддержку.")
+            }
             return .success
         case .userCancelled:
             return .cancelled
@@ -78,8 +95,7 @@ final class StoreKitService {
         var restored = false
         for await entitlement in Transaction.currentEntitlements {
             guard let transaction = try? Self.checkVerified(entitlement) else { continue }
-            try await confirmWithServer(transaction)
-            restored = true
+            if try await confirmWithServer(transaction) { restored = true }
         }
         return restored
     }
@@ -95,7 +111,8 @@ final class StoreKitService {
         updatesTask = Task.detached(priority: .background) {
             for await update in Transaction.updates {
                 guard let transaction = try? Self.checkVerified(update) else { continue }
-                guard (try? await StoreKitService.shared.confirmWithServer(transaction)) != nil else { continue }
+                // Истёкшая или возвращённая доступа не даёт, но сервер должен о ней узнать.
+                _ = try? await StoreKitService.shared.confirmWithServer(transaction)
                 await MainActor.run {
                     NotificationCenter.default.post(name: .finsideSubscriptionChanged, object: nil)
                 }
@@ -109,7 +126,11 @@ final class StoreKitService {
         var confirmed = false
         for await pending in Transaction.unfinished {
             guard let transaction = try? Self.checkVerified(pending) else { continue }
-            if (try? await confirmWithServer(transaction)) != nil { confirmed = true }
+            if Self.isExpired(transaction) {
+                await transaction.finish()
+            } else if (try? await confirmWithServer(transaction)) == true {
+                confirmed = true
+            }
         }
         return confirmed
     }
@@ -121,12 +142,29 @@ final class StoreKitService {
 
     // MARK: - Внутреннее
 
-    private func confirmWithServer(_ transaction: Transaction) async throws {
-        try await APIService.shared.verifyApplePurchase(
+    /// `true` — сервер подтвердил, что подписка сейчас действует.
+    private func confirmWithServer(_ transaction: Transaction) async throws -> Bool {
+        let subscription = try await APIService.shared.verifyApplePurchase(
             transactionId: String(transaction.id)
         )
         // Только теперь Apple может считать транзакцию обработанной.
         await transaction.finish()
+        return !subscription.needsPaywall
+    }
+
+    /// Закончившиеся покупки доступа не дают — держать их незавершёнными незачем.
+    private func finishExpiredTransactions() async {
+        for await pending in Transaction.unfinished {
+            guard let transaction = try? Self.checkVerified(pending),
+                  Self.isExpired(transaction) else { continue }
+            await transaction.finish()
+        }
+    }
+
+    private nonisolated static func isExpired(_ transaction: Transaction) -> Bool {
+        if transaction.revocationDate != nil { return true }
+        guard let expires = transaction.expirationDate else { return false }
+        return expires <= Date()
     }
 
     private nonisolated static func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
