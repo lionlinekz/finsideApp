@@ -77,13 +77,15 @@ final class PushRegistrationService {
         }
     }
 
-    /// Аккуратно отписать устройство при логауте.
-    func unregisterCurrent() async {
-        guard let token = PushTokenStore.read(), !token.isEmpty else { return }
-        try? await APIService.shared.unregisterDeviceToken(token: token)
+    /// Отписать устройство при логауте. Сам APNs-токен не забываем: он относится
+    /// к устройству и понадобится следующему вошедшему.
+    func unregister(accessToken: String) {
         lastSentToken = nil
         lastSentEnv = nil
-        PushTokenStore.clear()
+        guard let token = PushTokenStore.read(), !token.isEmpty else { return }
+        Task {
+            try? await APIService.shared.unregisterDeviceToken(token: token, accessToken: accessToken)
+        }
     }
 
     /// `sandbox` для DEBUG-сборок (Xcode → симулятор/устройство), `production`

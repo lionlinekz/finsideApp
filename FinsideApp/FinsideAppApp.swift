@@ -97,18 +97,40 @@ struct RootView: View {
             case .onboardingTasks:
                 OnboardingTasksView()
                     .transition(.opacity)
+            case .loadingAccount:
+                LoadingAccountView()
+                    .transition(.opacity)
             case .main:
                 MainTabView()
                     .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.3), value: appState.currentScreen)
+        .onChange(of: appState.user?.id, initial: true) { _, id in
+            // Другой аккаунт или выход: чаты предыдущего не должны остаться в памяти.
+            chatService.setCurrentUser(id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .finsideSessionExpired)) { _ in
+            appState.handleSessionExpired()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .finsideSubscriptionChanged)) { _ in
+            Task { await appState.recheckSubscription() }
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
                 appState.appDidEnterBackground()
             case .active:
                 appState.appDidBecomeActive()
+                if appState.currentScreen == .main {
+                    chatService.resume()
+                }
+                Task {
+                    await appState.recheckSubscription()
+                    if appState.currentScreen == .onboardingTasks {
+                        await appState.refreshAndReroute()
+                    }
+                }
                 scheduleConsumeShareImportPending()
             default:
                 break
@@ -139,6 +161,7 @@ struct RootView: View {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 750_000_000)
             guard let id = ShareImportPendingNavigation.consumeConversationIdIfPresent() else { return }
+            NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
             if appState.currentScreen == .main {
                 chatService.navigateToConversation(id: id)
             } else {

@@ -57,6 +57,7 @@ struct PendingApprovalCard: View {
     }
 
     private var descriptionText: String {
+        if !item.text.isEmpty { return item.text }
         if let desc = item.payload.description, !desc.isEmpty {
             return desc
         }

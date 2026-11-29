@@ -27,6 +27,13 @@ final class ChatService {
 
     private let ws = WebSocketClient()
     var messagesByConversation: [Int: [ChatMessage]] = [:]
+    /// Согласования, открытые без загруженного чата (с главной): последняя версия с сервера.
+    private var detachedMessages: [Int: ChatMessage] = [:]
+    /// Открытый сейчас чат — его сообщения сразу прочитаны.
+    var activeConversationId: Int?
+    private var currentUserId: Int?
+    /// Меняется при смене аккаунта: ответы на запросы прежнего отбрасываем.
+    private var sessionGeneration = 0
 
     init() {
         ws.onMessage = { [weak self] msg in
@@ -42,6 +49,11 @@ final class ChatService {
         ws.onHistoryCleared = { [weak self] conversationId in
             Task { @MainActor in
                 self?.applyHistoryCleared(conversationId: conversationId)
+            }
+        }
+        ws.onReconnect = { [weak self] in
+            Task { @MainActor in
+                await self?.resync()
             }
         }
         ws.onNotification = { [weak self] notif in
@@ -61,19 +73,59 @@ final class ChatService {
         }
     }
 
-    func stop() {
-        ws.disconnect()
+    func resume() {
+        ws.reconnectIfNeeded()
+    }
+
+    /// При выходе или смене аккаунта чаты прежнего пользователя не должны остаться в памяти.
+    func setCurrentUser(_ id: Int?) {
+        guard id != currentUserId else { return }
+        if currentUserId != nil { reset() }
+        currentUserId = id
+    }
+
+    private func reset() {
+        sessionGeneration += 1
+        ws.reset()
+        conversations = []
+        pendingApprovals = []
+        liveNotifications = []
+        messagesByConversation = [:]
+        detachedMessages = [:]
+        localApprovalStatuses = [:]
+        inFlightApprovals = []
+        inFlightReceiptUploads = []
+        inFlightMoneySent = []
+        activeConversationId = nil
+        pendingNavigationConversationId = nil
+        pendingOpenChatsTab = false
+        isLoading = false
+        error = nil
+        recalcUnread()
+    }
+
+    private func resync() async {
+        await loadConversations()
+        await loadPendingApprovals()
+        if let id = activeConversationId {
+            _ = await loadMessages(conversationId: id)
+            await markRead(conversationId: id)
+        }
     }
 
     // MARK: - Conversations
 
     func loadConversations() async {
+        let generation = sessionGeneration
         isLoading = true
         error = nil
         do {
-            conversations = try await APIService.shared.chatConversations()
+            let loaded = try await APIService.shared.chatConversations()
+            guard generation == sessionGeneration else { return }
+            conversations = loaded
             recalcUnread()
         } catch {
+            guard generation == sessionGeneration else { return }
             if !error.finside_isCancellationLike {
                 self.error = error.localizedDescription
             }
@@ -87,34 +139,46 @@ final class ChatService {
         messagesByConversation[conversationId] ?? []
     }
 
-    func loadMessages(conversationId: Int, before: Int? = nil) async -> Bool {
+    /// Возвращает, есть ли сообщения раньше; `nil` — загрузить не удалось.
+    func loadMessages(conversationId: Int, before: Int? = nil) async -> Bool? {
+        let generation = sessionGeneration
         do {
             let response = try await APIService.shared.chatMessages(
                 conversationId: conversationId, before: before
             )
+            guard generation == sessionGeneration else { return nil }
             if before == nil {
                 messagesByConversation[conversationId] = response.messages
             } else {
                 var existing = messagesByConversation[conversationId] ?? []
-                existing.insert(contentsOf: response.messages, at: 0)
+                let known = Set(existing.map(\.id))
+                existing.insert(contentsOf: response.messages.filter { !known.contains($0.id) }, at: 0)
                 messagesByConversation[conversationId] = existing
             }
             return response.hasMore
         } catch {
-            if error.finside_isCancellationLike { return false }
-            self.error = error.localizedDescription
-            return false
+            guard generation == sessionGeneration else { return nil }
+            if !error.finside_isCancellationLike {
+                self.error = error.localizedDescription
+            }
+            return nil
         }
     }
 
-    func sendMessage(conversationId: Int, text: String) async {
+    /// `false` — не отправлено, причина в `error`.
+    func sendMessage(conversationId: Int, text: String) async -> Bool {
         do {
             let msg = try await APIService.shared.sendChatMessage(
                 conversationId: conversationId, text: text
             )
             appendMessage(msg, to: conversationId)
+            if let idx = conversations.firstIndex(where: { $0.id == conversationId }) {
+                conversations[idx].lastMessage = msg
+            }
+            return true
         } catch {
             self.error = error.localizedDescription
+            return false
         }
     }
 
@@ -158,24 +222,27 @@ final class ChatService {
     }
 
     /// Очистить историю чата на сервере и локально (как «Очистить чат» в WhatsApp).
-    func clearConversationHistory(conversationId: Int) async {
+    func clearConversationHistory(conversationId: Int) async -> Bool {
         error = nil
         do {
             try await APIService.shared.clearConversationHistory(conversationId: conversationId)
             applyHistoryCleared(conversationId: conversationId)
+            return true
         } catch {
             if !error.finside_isCancellationLike {
                 self.error = error.localizedDescription
             }
+            return false
         }
     }
 
     // MARK: - Approvals
 
     func loadPendingApprovals() async {
-        do {
-            pendingApprovals = try await APIService.shared.pendingApprovals()
-        } catch {}
+        let generation = sessionGeneration
+        guard let loaded = try? await APIService.shared.pendingApprovals(),
+              generation == sessionGeneration else { return }
+        pendingApprovals = loaded
     }
 
     /// Сообщение согласования для модалки действий: сначала кэш, затем подгрузка чата.
@@ -199,7 +266,7 @@ final class ChatService {
         }
         guard conversationId > 0 else { return nil }
 
-        var hasMore = await loadMessages(conversationId: conversationId)
+        var hasMore = await loadMessages(conversationId: conversationId) ?? false
         if let msg = findMessage(id: messageId, conversationId: conversationId) {
             return applyLocalApprovalStatus(to: msg)
         }
@@ -207,7 +274,7 @@ final class ChatService {
         var before = messagesByConversation[conversationId]?.first?.id
         for _ in 0..<8 where hasMore {
             guard let cursor = before else { break }
-            hasMore = await loadMessages(conversationId: conversationId, before: cursor)
+            hasMore = await loadMessages(conversationId: conversationId, before: cursor) ?? false
             if let msg = findMessage(id: messageId, conversationId: conversationId) {
                 return applyLocalApprovalStatus(to: msg)
             }
@@ -224,10 +291,18 @@ final class ChatService {
         return copy
     }
 
+    /// Актуальная версия сообщения: из ленты чата либо полученная вне её.
+    func liveMessage(for message: ChatMessage) -> ChatMessage {
+        messagesByConversation[message.conversationId]?.first(where: { $0.id == message.id })
+            ?? detachedMessages[message.id]
+            ?? message
+    }
+
     private func findMessage(id messageId: Int, conversationId: Int) -> ChatMessage? {
         if let msg = messagesByConversation[conversationId]?.first(where: { $0.id == messageId }) {
             return msg
         }
+        if let detached = detachedMessages[messageId] { return detached }
         if let conv = conversations.first(where: { $0.id == conversationId }),
            let last = conv.lastMessage,
            last.id == messageId {
@@ -236,32 +311,18 @@ final class ChatService {
         return nil
     }
 
-    func approve(messageId: Int) async {
-        await resolveApproval(messageId: messageId, newStatus: .approved)
-    }
-
-    func reject(messageId: Int) async {
-        await resolveApproval(messageId: messageId, newStatus: .rejected)
-    }
-
-    func resolveApproval(message: ChatMessage, newStatus: ApprovalStatus) async {
+    /// `false` — сервер не принял решение, причина в `error`.
+    func resolveApproval(message: ChatMessage, newStatus: ApprovalStatus) async -> Bool {
+        guard newStatus != .pending, !inFlightApprovals.contains(message.id) else { return false }
         if message.isInvoiceOnly, let invoiceId = message.linkedInvoiceId {
-            await resolveInvoiceApproval(
+            return await resolveInvoiceApproval(
                 messageId: message.id,
                 invoiceId: invoiceId,
                 tenantSchema: message.payload.tenantSchema,
                 newStatus: newStatus
             )
-            return
         }
-        switch newStatus {
-        case .approved:
-            await approve(messageId: message.id)
-        case .rejected:
-            await reject(messageId: message.id)
-        case .pending:
-            break
-        }
+        return await resolveApproval(messageId: message.id, newStatus: newStatus)
     }
 
     private func resolveInvoiceApproval(
@@ -269,9 +330,9 @@ final class ChatService {
         invoiceId: Int,
         tenantSchema: String?,
         newStatus: ApprovalStatus
-    ) async {
-        let previousStatus = localApprovalStatuses[messageId] ?? .pending
-        guard previousStatus != newStatus else { return }
+    ) async -> Bool {
+        let previousStatus = localApprovalStatuses[messageId]
+        guard previousStatus != newStatus else { return true }
 
         inFlightApprovals.insert(messageId)
         localApprovalStatuses[messageId] = newStatus
@@ -291,16 +352,17 @@ final class ChatService {
                 )
             case .pending:
                 inFlightApprovals.remove(messageId)
-                return
+                return false
             }
             inFlightApprovals.remove(messageId)
             NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
+            return true
         } catch {
             localApprovalStatuses[messageId] = previousStatus
             inFlightApprovals.remove(messageId)
-            if !error.finside_isCancellationLike {
-                self.error = error.localizedDescription
-            }
+            self.error = error.localizedDescription
+            await loadPendingApprovals()
+            return false
         }
     }
 
@@ -345,11 +407,13 @@ final class ChatService {
     /// мы сразу перерисовываем ячейку в нужный статус, ставим маркер
     /// in-flight (на нём ячейка показывает спиннер), а затем подтверждаем
     /// у сервера. Если сервер вернул ошибку — откатываем статус обратно.
-    private func resolveApproval(messageId: Int, newStatus: ApprovalStatus) async {
+    private func resolveApproval(messageId: Int, newStatus: ApprovalStatus) async -> Bool {
         let previousStatus = findApprovalStatus(for: messageId)
-        guard previousStatus != newStatus else { return }
+        guard previousStatus != newStatus else { return true }
 
         inFlightApprovals.insert(messageId)
+        // Чат может быть не загружен — тогда статус показываем отсюда до ответа сервера.
+        localApprovalStatuses[messageId] = newStatus
         updateApprovalStatus(messageId: messageId, status: newStatus)
         pendingApprovals.removeAll { $0.id == messageId }
 
@@ -362,16 +426,21 @@ final class ChatService {
                 updated = try await APIService.shared.rejectMessage(messageId: messageId)
             case .pending:
                 inFlightApprovals.remove(messageId)
-                return
+                localApprovalStatuses[messageId] = nil
+                return false
             }
             replaceMessage(updated)
+            localApprovalStatuses[messageId] = nil
             inFlightApprovals.remove(messageId)
+            NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
+            return true
         } catch {
+            localApprovalStatuses[messageId] = nil
             updateApprovalStatus(messageId: messageId, status: previousStatus)
             inFlightApprovals.remove(messageId)
-            if !error.finside_isCancellationLike {
-                self.error = error.localizedDescription
-            }
+            self.error = error.localizedDescription
+            await loadPendingApprovals()
+            return false
         }
     }
 
@@ -473,6 +542,7 @@ final class ChatService {
     /// Throws `APIError.needsBankAccount` when the IBAN is not registered — caller should handle it.
     func uploadStatement(data: Data, fileName: String) async throws -> ImportStatementResponse {
         let resp = try await APIService.shared.uploadStatement(fileData: data, fileName: fileName)
+        NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
         await loadConversations()
         await loadPendingApprovals()
         return resp
@@ -514,20 +584,33 @@ final class ChatService {
 
     private func handleIncomingMessage(_ msg: ChatMessage) {
         appendMessage(msg, to: msg.conversationId)
+        let isOwn = msg.senderId != nil && msg.senderId == currentUserId
+        let isOpen = msg.conversationId == activeConversationId
         if let idx = conversations.firstIndex(where: { $0.id == msg.conversationId }) {
             conversations[idx].lastMessage = msg
-            conversations[idx].unreadCount += 1
+            if !isOwn && !isOpen {
+                conversations[idx].unreadCount += 1
+            }
             let conv = conversations.remove(at: idx)
             conversations.insert(conv, at: 0)
         } else {
             Task { await loadConversations() }
         }
         recalcUnread()
+        if isOpen && !isOwn {
+            Task { await markRead(conversationId: msg.conversationId) }
+        }
     }
 
     private func handleApprovalUpdate(_ msg: ChatMessage) {
         replaceMessage(msg)
-        pendingApprovals.removeAll { $0.id == msg.id }
+        if !inFlightApprovals.contains(msg.id) {
+            localApprovalStatuses[msg.id] = nil
+        }
+        if msg.approvalStatus != .pending {
+            pendingApprovals.removeAll { $0.id == msg.id }
+        }
+        NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
     }
 
     private func handleIncomingNotification(_ notif: ChatNotificationItem) {
@@ -564,6 +647,11 @@ final class ChatService {
     }
 
     private func replaceMessage(_ msg: ChatMessage) {
+        detachedMessages[msg.id] = msg
+        if let idx = conversations.firstIndex(where: { $0.id == msg.conversationId }),
+           conversations[idx].lastMessage?.id == msg.id {
+            conversations[idx].lastMessage = msg
+        }
         guard var msgs = messagesByConversation[msg.conversationId],
               let idx = msgs.firstIndex(where: { $0.id == msg.id }) else { return }
         msgs[idx] = msg

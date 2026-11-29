@@ -24,6 +24,7 @@ struct HelpSupportView: View {
                 }
             }
 
+            if appState.user?.canManageBusinessSettings == true {
             Section {
                 Button(role: .destructive) {
                     showAgreementSheet = true
@@ -37,6 +38,7 @@ struct HelpSupportView: View {
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            }
             }
         }.appListRowBackground() }.appScreenBackground().appListBackground()
         .navigationTitle("Помощь и поддержка")
@@ -124,7 +126,7 @@ private struct VoluntaryDataDeletionAgreementView: View {
     private var agreementDateLabel: String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
-        f.setLocalizedDateFormatFromTemplate("dMMMMYYYY")
+        f.setLocalizedDateFormatFromTemplate("dMMMMyyyy")
         return f.string(from: Date())
     }
 

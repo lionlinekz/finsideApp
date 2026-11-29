@@ -31,7 +31,7 @@ struct TeamUsersView: View {
         .navigationTitle("Пользователи")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if snapshot != nil {
+                if snapshot?.companies.isEmpty == false {
                     Button {
                         showAdd = true
                     } label: {
@@ -62,7 +62,7 @@ struct TeamUsersView: View {
             ContentUnavailableView(
                 "Нет компаний",
                 systemImage: "building.2",
-                description: Text("Сначала добавьте компанию в веб-кабинете.")
+                description: Text("Сначала добавьте компанию в разделе «Филиалы».")
             )
         } else {
             let cid = selectedCompanyId ?? snap.companies.first!.id
@@ -294,6 +294,12 @@ struct TeamAddEmployeeSheet: View {
                 roleId = first.id
             }
         }
+        // Точки относятся к компании и роли — при их смене выбор неактуален.
+        .onChange(of: companyId) { _, _ in
+            selectedPointIds = []
+            selectedProfileId = nil
+        }
+        .onChange(of: roleId) { _, _ in selectedPointIds = [] }
         .task(id: "\(companyId)-\(mode.rawValue)") {
             await loadProfilesIfNeeded()
         }
@@ -357,15 +363,14 @@ struct TeamAddEmployeeSheet: View {
 
     private var canSubmit: Bool {
         guard companyId != 0, roleId != 0 else { return false }
+        if selectedRole?.needPoints == true,
+           let pts = currentCompany?.points, !pts.isEmpty, selectedPointIds.isEmpty {
+            return false
+        }
         if mode == .newEmployee {
-            let ok = !firstName.trimmingCharacters(in: .whitespaces).isEmpty
+            return !firstName.trimmingCharacters(in: .whitespaces).isEmpty
                 && !lastName.trimmingCharacters(in: .whitespaces).isEmpty
                 && !email.trimmingCharacters(in: .whitespaces).isEmpty
-            if selectedRole?.needPoints == true,
-               let pts = currentCompany?.points, !pts.isEmpty {
-                return ok && !selectedPointIds.isEmpty
-            }
-            return ok
         }
         return selectedProfileId != nil && !availableProfiles.isEmpty
     }

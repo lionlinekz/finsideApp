@@ -17,7 +17,10 @@ struct UncategorizedCategorizationView: View {
     @State private var pickerTarget: UncategorizedTransaction?
 
     @State private var similarContext: SimilarApplyContext?
+    /// Покажем, когда закроется лист выбора категории.
+    @State private var pendingSimilar: SimilarApplyContext?
     @State private var toastMessage: String?
+    @State private var didChange = false
 
     var body: some View {
         Group {
@@ -63,19 +66,26 @@ struct UncategorizedCategorizationView: View {
             async let categories: Void = preloadCategories()
             _ = await (transactions, categories)
         }
-        .sheet(item: $pickerTarget) { tx in
+        .onDisappear {
+            if didChange {
+                didChange = false
+                NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
+            }
+        }
+        .sheet(item: $pickerTarget, onDismiss: {
+            similarContext = pendingSimilar
+            pendingSimilar = nil
+        }) { tx in
             NavigationStack {
                 CategoryPickerSheet(
                     transaction: tx,
                     onCancel: { pickerTarget = nil },
                     onSave: { categoryId, subcategoryId in
-                        Task {
-                            await assignCategory(
-                                transaction: tx,
-                                categoryId: categoryId,
-                                subcategoryId: subcategoryId
-                            )
-                        }
+                        await assignCategory(
+                            transaction: tx,
+                            categoryId: categoryId,
+                            subcategoryId: subcategoryId
+                        )
                     }
                 )
             }
@@ -124,7 +134,7 @@ struct UncategorizedCategorizationView: View {
             }
 
             Section {
-                ForEach(items) { tx in
+                ForEach(items, id: \.rowKey) { tx in
                     Button {
                         pickerTarget = tx
                     } label: {
@@ -248,11 +258,12 @@ struct UncategorizedCategorizationView: View {
         }
     }
 
+    /// Возвращает текст ошибки, если категория не сохранилась.
     private func assignCategory(
         transaction: UncategorizedTransaction,
         categoryId: Int,
         subcategoryId: Int?
-    ) async {
+    ) async -> String? {
         do {
             let response: AssignCategoryResponse
             if transaction.itemType?.isIncome == true {
@@ -269,22 +280,23 @@ struct UncategorizedCategorizationView: View {
                 )
             }
 
-            let suggestions = try await APIService.shared.similarCategorySuggestions(
+            // Категория уже сохранена: без подсказок просто идём дальше.
+            let suggestions = try? await APIService.shared.similarCategorySuggestions(
                 itemType: response.itemType,
                 itemId: response.itemId,
                 uploadId: response.uploadId
             )
 
             await MainActor.run {
+                didChange = true
                 pickerTarget = nil
                 items.removeAll { $0.id == transaction.id && $0.type == transaction.type }
                 if totalCount > 0 { totalCount -= 1 }
 
-                let hasSimilar = suggestions.exact != nil
-                    || !suggestions.substringCandidates.isEmpty
-
-                if hasSimilar, let uploadId = response.uploadId {
-                    similarContext = SimilarApplyContext(
+                if let suggestions,
+                   (suggestions.exact?.countInUpload ?? 0) > 0 || !suggestions.substringCandidates.isEmpty,
+                   let uploadId = response.uploadId {
+                    pendingSimilar = SimilarApplyContext(
                         itemType: response.itemType,
                         itemId: response.itemId,
                         uploadId: uploadId,
@@ -299,10 +311,9 @@ struct UncategorizedCategorizationView: View {
                     Task { await reload() }
                 }
             }
+            return nil
         } catch {
-            await MainActor.run {
-                toastMessage = error.localizedDescription
-            }
+            return error.localizedDescription
         }
     }
 }
@@ -312,7 +323,8 @@ struct UncategorizedCategorizationView: View {
 private struct CategoryPickerSheet: View {
     let transaction: UncategorizedTransaction
     var onCancel: () -> Void
-    var onSave: (Int, Int?) -> Void
+    /// Возвращает текст ошибки, если сохранить не вышло.
+    var onSave: (Int, Int?) async -> String?
 
     @State private var categories: [CategoryItem] = []
     @State private var isLoading = true
@@ -320,6 +332,7 @@ private struct CategoryPickerSheet: View {
     @State private var selectedCategoryId: Int?
     @State private var selectedSubcategoryId: Int?
     @State private var isSaving = false
+    @State private var saveError: String?
 
     private var categoryType: CategoryType {
         if transaction.itemType?.isIncome == true || transaction.type == "income" {
@@ -351,7 +364,11 @@ private struct CategoryPickerSheet: View {
                 Button("Сохранить") {
                     guard let categoryId = selectedCategoryId else { return }
                     isSaving = true
-                    onSave(categoryId, selectedSubcategoryId)
+                    saveError = nil
+                    Task {
+                        saveError = await onSave(categoryId, selectedSubcategoryId)
+                        isSaving = false
+                    }
                 }
                 .disabled(selectedCategoryId == nil || isSaving || isLoading)
             }
@@ -367,6 +384,13 @@ private struct CategoryPickerSheet: View {
                     .font(.subheadline)
                 Text(transaction.itemType?.title ?? transaction.type)
                     .foregroundStyle(.secondary)
+            }
+
+            if let saveError {
+                Section {
+                    Label(saveError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                }
             }
 
             Section("Категория") {

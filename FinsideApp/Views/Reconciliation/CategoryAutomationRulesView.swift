@@ -9,6 +9,7 @@ struct CategoryAutomationRulesView: View {
     @State private var rules: [AutomationRuleItem] = []
     @State private var isLoading = true
     @State private var loadError: String?
+    @State private var actionError: String?
     @State private var editingRule: EditableAutomationRule?
     @State private var rulePendingDelete: AutomationRuleItem?
 
@@ -40,6 +41,14 @@ struct CategoryAutomationRulesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+        .alert(
+            "Не получилось",
+            isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
         .sheet(item: $editingRule) { wrapper in
             NavigationStack {
                 EditAutomationRuleSheet(rule: wrapper.rule) {
@@ -71,7 +80,7 @@ struct CategoryAutomationRulesView: View {
 
     private var rulesList: some View {
         List { Group {
-            ForEach(rules) { rule in
+            ForEach(rules, id: \.rowKey) { rule in
                 Button {
                     editingRule = EditableAutomationRule(rule: rule)
                 } label: {
@@ -147,7 +156,7 @@ struct CategoryAutomationRulesView: View {
             }
         } catch {
             await MainActor.run {
-                loadError = error.localizedDescription
+                actionError = error.localizedDescription
                 rulePendingDelete = nil
             }
         }

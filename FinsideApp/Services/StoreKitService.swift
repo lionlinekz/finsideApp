@@ -95,9 +95,23 @@ final class StoreKitService {
         updatesTask = Task.detached(priority: .background) {
             for await update in Transaction.updates {
                 guard let transaction = try? Self.checkVerified(update) else { continue }
-                try? await StoreKitService.shared.confirmWithServer(transaction)
+                guard (try? await StoreKitService.shared.confirmWithServer(transaction)) != nil else { continue }
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .finsideSubscriptionChanged, object: nil)
+                }
             }
         }
+    }
+
+    /// Оплаченные, но не подтверждённые сервером покупки: связь могла оборваться
+    /// или оплата прошла до входа в аккаунт. `true` — что-то подтвердили.
+    func confirmUnfinishedTransactions() async -> Bool {
+        var confirmed = false
+        for await pending in Transaction.unfinished {
+            guard let transaction = try? Self.checkVerified(pending) else { continue }
+            if (try? await confirmWithServer(transaction)) != nil { confirmed = true }
+        }
+        return confirmed
     }
 
     func stopListeningForTransactions() {

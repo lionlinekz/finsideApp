@@ -74,6 +74,10 @@ struct CompanySettingsView: View {
                 Section("Реквизиты") {
                     TextField("ИИН/БИН (12 цифр)", text: $bin)
                         .keyboardType(.numberPad)
+                        .onChange(of: bin) { _, value in
+                            let cleaned = String(value.filter(\.isNumber).prefix(12))
+                            if cleaned != value { bin = cleaned }
+                        }
                 }
 
                 Section("Налоговый режим") {
@@ -169,6 +173,8 @@ struct CompanySettingsView: View {
                 taxMode: taxMode,
                 bin: binDigits
             )
+            NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
+            DashboardHaptics.success()
             await load()
         } catch {
             saveError = error.localizedDescription

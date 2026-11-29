@@ -19,6 +19,9 @@ struct ApprovalWidgetCell: View {
     @State private var showReceiptImporter = false
     @State private var receiptError: String?
     @State private var moneySentError: String?
+    @State private var resolveError: String?
+
+    private var live: ChatMessage { chatService.liveMessage(for: message) }
 
     /// Актуальный статус согласования: берём его из `ChatService`, а если
     /// сообщения по какой-то причине нет в кэше (например, мы открыли
@@ -28,10 +31,7 @@ struct ApprovalWidgetCell: View {
         if let local = chatService.localApprovalStatuses[message.id] {
             return local
         }
-        let live = chatService.messagesByConversation[message.conversationId]?
-            .first(where: { $0.id == message.id })?
-            .approvalStatus
-        return live ?? message.approvalStatus
+        return live.approvalStatus ?? message.approvalStatus
     }
 
     private var isPending: Bool {
@@ -47,16 +47,11 @@ struct ApprovalWidgetCell: View {
     }
 
     private var livePayload: MessagePayload {
-        chatService.messagesByConversation[message.conversationId]?
-            .first(where: { $0.id == message.id })?
-            .payload ?? message.payload
+        live.payload
     }
 
     private var liveMoneySent: Bool {
-        let live = chatService.messagesByConversation[message.conversationId]?
-            .first(where: { $0.id == message.id })?
-            .moneySent
-        return live ?? message.moneySent ?? false
+        live.moneySent ?? message.moneySent ?? false
     }
 
     private var isMoneySentInFlight: Bool {
@@ -68,7 +63,7 @@ struct ApprovalWidgetCell: View {
     }
 
     private var isInitiator: Bool {
-        guard let uid = appState.user?.id, let senderId = message.senderId else {
+        guard let uid = appState.user?.id, let senderId = live.senderId ?? message.senderId else {
             return false
         }
         return uid == senderId
@@ -82,6 +77,7 @@ struct ApprovalWidgetCell: View {
         liveStatus == .approved
             && !message.isInvoiceOnly
             && message.conversationId > 0
+            && (appState.user?.canResolveApprovals ?? false)
             && !isInitiator
             && !isPaid
             && !liveMoneySent
@@ -116,6 +112,13 @@ struct ApprovalWidgetCell: View {
                 statusBadge
             }
 
+            if !message.text.isEmpty, message.text != message.payload.description {
+                Text(message.text)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let amount = message.payload.amount,
                let money = MoneyAmount(fromString: amount) {
                 Text(money.formattedWithCurrency)
@@ -144,7 +147,7 @@ struct ApprovalWidgetCell: View {
                         #if canImport(UIKit)
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         #endif
-                        Task { await chatService.resolveApproval(message: message, newStatus: .approved) }
+                        resolve(.approved)
                     } label: {
                         ZStack {
                             Label("Согласовать", systemImage: "checkmark.circle.fill")
@@ -165,7 +168,7 @@ struct ApprovalWidgetCell: View {
                         #if canImport(UIKit)
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         #endif
-                        Task { await chatService.resolveApproval(message: message, newStatus: .rejected) }
+                        resolve(.rejected)
                     } label: {
                         ZStack {
                             Label("Отклонить", systemImage: "xmark.circle.fill")
@@ -182,6 +185,8 @@ struct ApprovalWidgetCell: View {
                     .disabled(isInFlight)
                 }
                 .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .animation(.easeInOut(duration: 0.2), value: isInFlight)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else if isPending && isInitiator {
@@ -204,6 +209,12 @@ struct ApprovalWidgetCell: View {
                     paidFooter
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
+            }
+
+            if let resolveError {
+                Text(resolveError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
 
             if let receiptError {
@@ -238,6 +249,15 @@ struct ApprovalWidgetCell: View {
                 Task { await importReceipt(from: url) }
             case .failure(let err):
                 receiptError = err.localizedDescription
+            }
+        }
+    }
+
+    private func resolve(_ status: ApprovalStatus) {
+        resolveError = nil
+        Task {
+            if await !chatService.resolveApproval(message: message, newStatus: status) {
+                resolveError = chatService.error ?? "Не удалось отправить решение"
             }
         }
     }

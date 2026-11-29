@@ -5,6 +5,9 @@ import Foundation
 final class WebSocketClient {
     private var webSocketTask: URLSessionWebSocketTask?
     private var isConnected = false
+    /// Соединение нужно: `connect()` вызвали и ещё не отключали.
+    private var isActive = false
+    private var wasConnected = false
     private var reconnectAttempts = 0
     private let maxReconnectAttempts = 10
     private var reconnectTask: Task<Void, Never>?
@@ -15,6 +18,8 @@ final class WebSocketClient {
     var onApprovalUpdate: ((ChatMessage) -> Void)?
     var onHistoryCleared: ((Int) -> Void)?
     var onTyping: ((Int, String) -> Void)?
+    /// Соединение восстановлено после обрыва — пропущенное надо дочитать.
+    var onReconnect: (() -> Void)?
     var onNotification: ((ChatNotificationItem) -> Void)?
 
     private let wsBaseURL = BackendEnvironment.chatWebSocketURL
@@ -39,7 +44,15 @@ final class WebSocketClient {
 
     /// After JWT refresh, open a new socket with the new access token.
     private func reconnectWithFreshToken() {
+        guard isActive else { return }
         disconnect()
+        connect()
+    }
+
+    /// Возврат в приложение: попытки могли исчерпаться, пока не было сети.
+    func reconnectIfNeeded() {
+        guard isActive, !isConnected else { return }
+        reconnectAttempts = 0
         connect()
     }
 
@@ -48,6 +61,7 @@ final class WebSocketClient {
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !token.isEmpty
         else { return }
+        isActive = true
         guard var components = URLComponents(string: wsBaseURL) else { return }
         components.queryItems = [URLQueryItem(name: "token", value: token)]
         guard let url = components.url else { return }
@@ -74,8 +88,11 @@ final class WebSocketClient {
     }
 
     private func markOpen() {
+        guard !isConnected else { return }
         isConnected = true
         reconnectAttempts = 0
+        if wasConnected { onReconnect?() }
+        wasConnected = true
     }
 
     func disconnect() {
@@ -84,6 +101,14 @@ final class WebSocketClient {
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
         isConnected = false
+        isActive = false
+    }
+
+    /// Забыть историю соединения (сменился аккаунт).
+    func reset() {
+        disconnect()
+        wasConnected = false
+        reconnectAttempts = 0
     }
 
     func sendMessage(conversationId: Int, text: String) {

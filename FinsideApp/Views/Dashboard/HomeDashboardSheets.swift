@@ -514,6 +514,7 @@ struct HomeApprovalsSheet: View {
             .sheet(item: $approvalSheetContext) { context in
                 ApprovalActionSheet(context: context) { convId in
                     if convId > 0 {
+                        dismiss()
                         onOpenChat(convId)
                     }
                 }
@@ -533,12 +534,19 @@ struct HomeApprovalsSheet: View {
                     Spacer()
                     statusBadge(item)
                 }
+                if !item.text.isEmpty {
+                    Text(item.text)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                }
                 if !item.formattedAmount.isEmpty {
                     Text(item.formattedAmount)
                         .font(.body.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.primary)
                 }
-                if let desc = item.payload.description, !desc.isEmpty {
+                if let desc = item.payload.description, !desc.isEmpty, desc != item.text {
                     Text(desc)
                         .font(.caption)
                         .foregroundStyle(.secondary)

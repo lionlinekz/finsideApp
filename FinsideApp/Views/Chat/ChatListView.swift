@@ -91,9 +91,7 @@ struct ChatListView: View {
             }
             .sheet(item: $approvalSheetContext) { context in
                 ApprovalActionSheet(context: context) { convId in
-                    if let conv = chatService.conversations.first(where: { $0.id == convId }) {
-                        navigationPath.append(conv)
-                    }
+                    chatService.navigateToConversation(id: convId)
                 }
             }
             .onChange(of: segment) { _, _ in
@@ -103,26 +101,36 @@ struct ChatListView: View {
                 if !canViewFinancialChats {
                     segment = .chats
                 }
+                // Переход могли запросить до первого показа вкладки.
+                Task { await flushPendingChatNavigation() }
             }
             .onChange(of: appState.user?.roleCode) { _, _ in
                 if !canViewFinancialChats {
                     segment = .chats
                 }
             }
-            .onChange(of: chatService.pendingNavigationConversationId) { _, newId in
-                flushPendingChatNavigation(newId: newId)
-            }
-            .onChange(of: chatService.conversations) { _, _ in
-                flushPendingChatNavigation(newId: chatService.pendingNavigationConversationId)
+            .onChange(of: chatService.pendingNavigationConversationId) { _, _ in
+                Task { await flushPendingChatNavigation() }
             }
         }
     }
 
-    private func flushPendingChatNavigation(newId: Int?) {
-        guard let id = newId,
-              let conv = chatService.conversations.first(where: { $0.id == id }) else { return }
-        navigationPath.append(conv)
+    private func flushPendingChatNavigation() async {
+        guard let id = chatService.pendingNavigationConversationId else { return }
+        if !chatService.conversations.contains(where: { $0.id == id }) {
+            // Чат только что создан (например, импортом выписки) — списка с ним ещё нет.
+            await chatService.loadConversations()
+        }
+        guard chatService.pendingNavigationConversationId == id else { return }
         chatService.pendingNavigationConversationId = nil
+        guard let conv = chatService.conversations.first(where: { $0.id == id }),
+              chatService.activeConversationId != id else { return }
+        if canViewFinancialChats {
+            segment = conv.kind == "system" ? .notifications : .chats
+        }
+        var path = NavigationPath()
+        path.append(conv)
+        navigationPath = path
     }
 
     /// Меню «+» в навигации: можно начать обычный чат или сразу отправить

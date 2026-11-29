@@ -10,6 +10,12 @@ enum KeychainService {
         case pinHash = "pin_hash"
         case pinFailedAttempts = "pin_failed_attempts"
         case apnsToken = "apns_token"
+        /// Последний известный профиль: без него офлайн-запуск не знает, пройден ли онбординг.
+        case cachedUser = "cached_user"
+
+        /// Токены нужны и Share Extension — кладём их в общую группу (App Group
+        /// на iOS служит и группой Keychain).
+        var isShared: Bool { self == .accessToken || self == .refreshToken }
     }
 
     // MARK: - Save
@@ -18,14 +24,23 @@ enum KeychainService {
     static func save(key: Key, value: String) -> Bool {
         let data = Data(value.utf8)
         delete(key: key)
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key.rawValue,
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
-        let ok = SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        var ok = false
+        if key.isShared {
+            query[kSecAttrAccessGroup as String] = AppGroupTokenStore.suiteName
+            ok = SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+            query[kSecAttrAccessGroup as String] = nil
+        }
+        // Общая группа недоступна (например, без entitlement) — храним как раньше.
+        if !ok {
+            ok = SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        }
         if ok, key == .accessToken {
             AppGroupTokenStore.saveAccessTokenForShareExtension(value)
         }
@@ -76,6 +91,7 @@ enum KeychainService {
         delete(key: .refreshToken)
         delete(key: .pinHash)
         delete(key: .pinFailedAttempts)
+        delete(key: .cachedUser)
         AppGroupTokenStore.clearAccessTokenForShareExtension()
     }
 
@@ -85,5 +101,20 @@ enum KeychainService {
             .trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty
         else { return }
         AppGroupTokenStore.saveAccessTokenForShareExtension(t)
+        migrateToSharedGroup(.accessToken)
+        migrateToSharedGroup(.refreshToken)
+    }
+
+    /// Токены, сохранённые прежними версиями, перекладываем в общую группу один раз.
+    private static func migrateToSharedGroup(_ key: Key) {
+        let shared: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.rawValue,
+            kSecAttrAccessGroup as String: AppGroupTokenStore.suiteName,
+        ]
+        guard SecItemCopyMatching(shared as CFDictionary, nil) == errSecItemNotFound,
+              let value = read(key: key) else { return }
+        save(key: key, value: value)
     }
 }

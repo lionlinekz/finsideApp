@@ -34,6 +34,9 @@ struct UncategorizedTransaction: Codable, Identifiable, Hashable {
         UncategorizedItemType(rawValue: type)
     }
 
+    /// Доходы и расходы нумеруются отдельно — одного `id` мало.
+    var rowKey: String { "\(type)-\(id)" }
+
     var amountValue: Double {
         Double(amount) ?? 0
     }
@@ -114,7 +117,7 @@ struct SimilarCategorySuggestions: Codable {
     let substringCandidates: [SubstringCandidate]
     let direction: String
     let bank: String
-    let uploadId: Int
+    let uploadId: Int?
 
     enum CodingKeys: String, CodingKey {
         case exact, direction, bank
@@ -149,6 +152,9 @@ struct AutomationRuleItem: Codable, Identifiable, Hashable {
         case subcategoryName = "subcategory_name"
         case createdAt = "created_at"
     }
+
+    /// Точные и текстовые правила нумеруются отдельно.
+    var rowKey: String { "\(kind)-\(id)" }
 
     var kindTitle: String {
         kind == "exact" ? "Точное совпадение" : "Подстрока"

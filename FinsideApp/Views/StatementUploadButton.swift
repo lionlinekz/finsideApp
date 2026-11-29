@@ -44,7 +44,7 @@ struct StatementUploadButton: View {
             HStack(spacing: 8) {
                 if isUploading {
                     ProgressView()
-                        .tint(hasImportedBefore ? .white : .black)
+                        .tint(hasImportedBefore ? .primary : .black)
                 } else {
                     Image(systemName: "tray.and.arrow.down.fill")
                         .font(.body.weight(.semibold))
@@ -177,31 +177,13 @@ private struct StatementButtonStyle: ViewModifier {
                 .shadow(color: .yellow.opacity(glowing ? 0.55 : 0.15), radius: glowing ? 10 : 4)
         } else {
             content
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .liquidGlassCard(cornerRadius: 12)
         }
     }
 }
 
 // MARK: - Гид «как выгрузить выписку из приложения банка»
-
-private struct BankGuideEntry: Identifiable {
-    let id: String
-    let name: String
-}
-
-/// Список банков как в `AddExpenseSheet` — держим отдельной копией, чтобы не
-/// тащить зависимость между несвязанными экранами.
-private let statementGuideBanks: [BankGuideEntry] = [
-    BankGuideEntry(id: "kaspi", name: "Kaspi"),
-    BankGuideEntry(id: "halyk", name: "Halyk"),
-    BankGuideEntry(id: "forte", name: "Forte"),
-    BankGuideEntry(id: "altyn", name: "Altyn"),
-    BankGuideEntry(id: "bcc", name: "CenterCredit"),
-    BankGuideEntry(id: "eurasian", name: "Евразийский"),
-    BankGuideEntry(id: "jusan", name: "Jusan"),
-    BankGuideEntry(id: "otbasy", name: "Отбасы"),
-]
 
 private struct StatementImportGuideView: View {
     @Environment(\.dismiss) private var dismiss
@@ -214,10 +196,10 @@ private struct StatementImportGuideView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
-                    VStack(spacing: 10) {
-                        ForEach(statementGuideBanks) { bank in
-                            BankGuideRow(bank: bank)
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        step(1, "Откройте в приложении банка счёт и выберите выписку за нужный период.")
+                        step(2, "Выберите текстовый формат (.txt) и сохраните файл или нажмите «Поделиться».")
+                        step(3, "В «Поделиться» выберите Finside — или вернитесь сюда и выберите сохранённый файл.")
                     }
                 }
                 .padding(20)
@@ -231,23 +213,16 @@ private struct StatementImportGuideView: View {
             }
         }.appScreenBackground()
     }
-}
 
-private struct BankGuideRow: View {
-    let bank: BankGuideEntry
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(bank.name)
-                .font(.subheadline.weight(.semibold))
-            // TODO: заменить на реальные шаги экспорта выписки для каждого банка.
-            Text("Инструкция скоро появится")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+    private func step(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(number)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(Color.accentColor)
+            Text(text)
+                .font(.subheadline)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.appSurface, in: .rect(cornerRadius: 14))
     }
 }
 

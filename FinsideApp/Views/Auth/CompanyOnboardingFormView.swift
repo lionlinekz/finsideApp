@@ -22,7 +22,10 @@ struct CompanyOnboardingFormView: View {
 
     @State private var isLookingUp = false
     @State private var lookupError: String?
+    /// Показать поля компании: реестр ответил либо вводим вручную.
     @State private var didLookUp = false
+    @State private var isManualEntry = false
+    @State private var lookedUpBin = ""
 
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -61,6 +64,15 @@ struct CompanyOnboardingFormView: View {
                             .padding(.top, 24)
 
                         if didLookUp {
+                            if isManualEntry {
+                                Picker("Тип компании", selection: $companyType) {
+                                    Text("ИП").tag("IP")
+                                    Text("ТОО").tag("TOO")
+                                }
+                                .pickerStyle(.segmented)
+                                .padding(.top, 14)
+                            }
+
                             fetchedFields
                                 .padding(.top, 14)
                                 .transition(.opacity)
@@ -150,6 +162,7 @@ struct CompanyOnboardingFormView: View {
             Text("Логотип · опционально")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .fixedSize()
                 .offset(y: 20)
         }
         .padding(.bottom, 16)
@@ -183,7 +196,16 @@ struct CompanyOnboardingFormView: View {
                     onSubmit: lookUp
                 )
                 .onChange(of: bin) { _, newValue in
-                    bin = String(newValue.filter(\.isNumber).prefix(12))
+                    let cleaned = String(newValue.filter(\.isNumber).prefix(12))
+                    if cleaned != newValue { bin = cleaned }
+                    // Номер изменили — подтянутые данные относятся к другой компании.
+                    if didLookUp, cleaned != lookedUpBin {
+                        didLookUp = false
+                        isManualEntry = false
+                        name = ""
+                        address = ""
+                        lookupError = nil
+                    }
                 }
 
                 Button {
@@ -215,17 +237,27 @@ struct CompanyOnboardingFormView: View {
         focusedField = nil
         lookupError = nil
         isLookingUp = true
+        let requestedBin = trimmedBin
         Task {
+            defer { isLookingUp = false }
             do {
-                let result = try await APIService.shared.binLookup(bin: trimmedBin)
+                let result = try await APIService.shared.binLookup(bin: requestedBin)
+                guard requestedBin == trimmedBin else { return }
                 name = result.name
                 address = result.address
                 companyType = result.companyType
+                isManualEntry = false
+                lookedUpBin = requestedBin
                 withAnimation { didLookUp = true }
             } catch {
-                lookupError = error.localizedDescription
+                guard requestedBin == trimmedBin else { return }
+                // Реестр недоступен или компании в нём нет — задача обязательная,
+                // поэтому даём заполнить вручную.
+                lookupError = "\(error.localizedDescription). Заполните данные вручную."
+                isManualEntry = true
+                lookedUpBin = requestedBin
+                withAnimation { didLookUp = true }
             }
-            isLookingUp = false
         }
     }
 

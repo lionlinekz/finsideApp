@@ -200,12 +200,18 @@ struct CalendarTabView: View {
                     if let idx = events.firstIndex(where: { $0.id == updated.id }) {
                         events[idx] = updated
                     }
+                    NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
+                    // Перенос даты и изменение серии меняют и точки в ленте.
+                    Task { await loadEvents() }
                 }
             }
             .sheet(isPresented: $showAddPlannedPayment) {
                 AddPlannedPaymentSheet(initialDate: selectedDate) { created in
-                    events.append(created)
-                    datesWithEvents.insert(created.dueDate)
+                    if created.dueDate.hasPrefix(String(selectedDateISO.prefix(7))) {
+                        events.append(created)
+                        datesWithEvents.insert(created.dueDate)
+                    }
+                    NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
                     DashboardHaptics.lightImpact()
                 }
             }
@@ -633,6 +639,9 @@ struct CalendarTabView: View {
 
         do {
             let response = try await APIService.shared.calendarEvents(month: month, year: year)
+            // Пока грузили, могли перейти на другой месяц.
+            guard month == cal.component(.month, from: selectedDate),
+                  year == cal.component(.year, from: selectedDate) else { return }
             events = response.events
             datesWithEvents = Set(response.datesWithEvents)
         } catch {
@@ -649,6 +658,7 @@ struct CalendarTabView: View {
             if let idx = events.firstIndex(where: { $0.id == updated.id }) {
                 events[idx] = updated
             }
+            NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
             DashboardHaptics.lightImpact()
         } catch {
             #if DEBUG

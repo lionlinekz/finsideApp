@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
@@ -12,7 +13,14 @@ struct SettingsView: View {
         NavigationStack {
             List { Group {
                 Section {
-                    Label("Уведомления", systemImage: "bell")
+                    Button {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("Уведомления", systemImage: "bell")
+                    }
+                    .foregroundStyle(.primary)
                 }
 
                 Section("Внешний вид") {
@@ -26,7 +34,10 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Label("Конфиденциальность", systemImage: "lock")
+                    Link(destination: AuthLinks.privacy) {
+                        Label("Конфиденциальность", systemImage: "lock")
+                    }
+                    .foregroundStyle(.primary)
                 }
 
                 if canManageBusiness {
@@ -70,7 +81,11 @@ struct SettingsView: View {
                     } label: {
                         Label("Помощь и поддержка", systemImage: "questionmark.circle")
                     }
-                    Label("О приложении", systemImage: "info.circle")
+                    NavigationLink {
+                        AboutAppView()
+                    } label: {
+                        Label("О приложении", systemImage: "info.circle")
+                    }
                 }
 
                 Section {
@@ -95,6 +110,31 @@ struct SettingsView: View {
                 #endif
             }
         }
+    }
+}
+
+private struct AboutAppView: View {
+    private func info(_ key: String) -> String {
+        Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "—"
+    }
+
+    var body: some View {
+        List { Group {
+            Section {
+                LabeledContent("Приложение", value: "Finside")
+                LabeledContent(
+                    "Версия",
+                    value: "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))"
+                )
+            }
+            Section {
+                Link("Условия использования", destination: AuthLinks.terms)
+                Link("Политика конфиденциальности", destination: AuthLinks.privacy)
+                Link("Telegram-канал", destination: AuthLinks.telegram)
+            }
+        }.appListRowBackground() }.appScreenBackground().appListBackground()
+        .navigationTitle("О приложении")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

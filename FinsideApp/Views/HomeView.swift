@@ -77,7 +77,7 @@ private enum HomeDetailSheet: Identifiable {
     case taxDetail(DashboardSummary, BranchCompany?)
     case cashBalanceHint(DashboardSummary, DashboardCashCommitments, [DashboardBankAccount]?)
     case chartDay(ChartPoint)
-    case approvals(DashboardApprovalStats, String)
+    case approvals(String)
 
     var id: String {
         switch self {
@@ -106,6 +106,8 @@ struct HomeView: View {
     /// Локальное состояние листа «Выбрать месяц» (только месяц и год, без дня).
     @State private var pickMonth: Int = Calendar.current.component(.month, from: Date())
     @State private var pickYear: Int = Calendar.current.component(.year, from: Date())
+    /// Черновик даты в листе: применяется только по «Готово».
+    @State private var pickDate: Date = .now
     @State private var showDatePicker = false
     @State private var showMonthPicker = false
     @State private var dashboard: DashboardResponse?
@@ -115,6 +117,8 @@ struct HomeView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var appeared = false
+    /// Номер последней загрузки: ответы более ранних отбрасываем.
+    @State private var loadGeneration = 0
     @State private var detailSheet: HomeDetailSheet?
     @State private var ledgerPath = NavigationPath()
     /// Горизонтальный свайп для смены периода: −1…1 (блик + «резина» контента).
@@ -283,9 +287,12 @@ struct HomeView: View {
                 .appHideSharedBackground()
                 ToolbarItem(placement: .topBarTrailing) { AvatarMenuButton().appToolbarPill(circle: true) }.appHideSharedBackground()
             }
-            .refreshable { await loadDataAsync() }
+            .refreshable {
+                // Отдельная задача: перерисовка экрана отменяет задачу жеста.
+                await Task { await loadDataAsync(silent: true) }.value
+            }
             .onReceive(NotificationCenter.default.publisher(for: .finsideLedgerDidChange)) { _ in
-                Task { await loadDataAsync() }
+                Task { await loadDataAsync(silent: true) }
             }
             .sheet(isPresented: $showDatePicker) { datePickerSheet }
             .sheet(isPresented: $showMonthPicker) { monthPickerSheet }
@@ -304,15 +311,14 @@ struct HomeView: View {
                 LedgerListView(route: route, period: selectedPeriod.apiValue, date: ledgerDateParam())
             }
             .sheet(isPresented: $showAddExpense) {
-                AddExpenseSheet(defaultDate: addExpenseDefaultDate()) {
-                    loadData()
-                }
+                // Обновление придёт через `.finsideLedgerDidChange`.
+                AddExpenseSheet(defaultDate: addExpenseDefaultDate()) {}
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
             .sheet(item: $cashEntryTarget) { register in
                 CashBalanceEntrySheet(register: register) {
-                    loadData()
+                    Task { await loadDataAsync(silent: true) }
                 }
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
@@ -353,8 +359,9 @@ struct HomeView: View {
                 case .chartDay(let p):
                     ChartDaySheet(point: p)
                         .presentationDetents([.medium])
-                case .approvals(let stats, let periodLabel):
-                    HomeApprovalsSheet(stats: stats, periodLabel: periodLabel) { convId in
+                case .approvals(let periodLabel):
+                    HomeApprovalsSheet(stats: approvalStats, periodLabel: periodLabel) { convId in
+                        detailSheet = nil
                         if convId > 0 {
                             chatService.navigateToConversation(id: convId)
                         } else {
@@ -440,6 +447,15 @@ struct HomeView: View {
             customDate = Self.startOfDay(d)
         }
         loadData()
+    }
+
+    /// Смена периода грузит данные через onChange; тот же период — сами.
+    private func applyPeriod(_ period: DatePeriod) {
+        if selectedPeriod == period {
+            loadData()
+        } else {
+            selectedPeriod = period
+        }
     }
 
     private func resetAnchorsForNewPeriod() {
@@ -741,7 +757,7 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .liquidGlassCard(cornerRadius: 12)
             }
             .buttonStyle(.dashboardPressable)
@@ -909,7 +925,7 @@ struct HomeView: View {
             FitnessCard {
                 ApprovalsWhoopProgressView(stats: stats) {
                     DashboardHaptics.lightImpact()
-                    detailSheet = .approvals(stats, approvalsPeriodLabel())
+                    detailSheet = .approvals(approvalsPeriodLabel())
                 }
                 .padding(.vertical, 4)
             }
@@ -1639,15 +1655,22 @@ struct HomeView: View {
                 Button {
                     switch period {
                     case .custom:
+                        pickDate = customDate
                         showDatePicker = true
                     case .selectMonth:
                         showMonthPicker = true
                     default:
-                        selectedPeriod = period
+                        if selectedPeriod == period {
+                            // Уже выбран, но могли листнуть — возвращаемся к текущему.
+                            resetAnchorsForNewPeriod()
+                            loadData()
+                        } else {
+                            selectedPeriod = period
+                        }
                     }
                 } label: {
                     HStack {
-                        Text(period == .monthToDate ? ruMonthYearLabel(for: mtdAnchorMonth) : period.rawValue)
+                        Text(period.rawValue)
                         if selectedPeriod == period {
                             Image(systemName: "checkmark")
                         }
@@ -1689,7 +1712,7 @@ struct HomeView: View {
 
     private var datePickerSheet: some View {
         NavigationStack {
-            DatePicker("Дата", selection: $customDate, displayedComponents: .date)
+            DatePicker("Дата", selection: $pickDate, displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .padding()
@@ -1697,7 +1720,11 @@ struct HomeView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Готово") { selectedPeriod = .custom; showDatePicker = false }
+                        Button("Готово") {
+                            customDate = pickDate
+                            showDatePicker = false
+                            applyPeriod(.custom)
+                        }
                     }
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Отмена") { showDatePicker = false }
@@ -1751,9 +1778,8 @@ struct HomeView: View {
                         if let first = cal.date(from: DateComponents(year: pickYear, month: pickMonth, day: 1)) {
                             selectedMonth = first
                         }
-                        selectedPeriod = .selectMonth
                         showMonthPicker = false
-                        loadData()
+                        applyPeriod(.selectMonth)
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) {
@@ -1846,11 +1872,22 @@ struct HomeView: View {
 
     private func loadData() { Task { await loadDataAsync() } }
 
-    private func loadDataAsync() async {
-        ledgerPath = NavigationPath()
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
+    /// `silent` — обновить на месте: без скелетона и без закрытия открытых экранов.
+    private func loadDataAsync(silent: Bool = false) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        // Тихое обновление поверх незавершённой загрузки периода её заменяет.
+        let keepsContent = silent && !isLoading && errorMessage == nil
+        if !silent {
+            ledgerPath = NavigationPath()
+        }
+        if !keepsContent {
+            isLoading = true
+            errorMessage = nil
+        }
+        defer {
+            if generation == loadGeneration { isLoading = false }
+        }
         do {
             var dateStr: String?
             let dayFmt = DateFormatter()
@@ -1888,6 +1925,7 @@ struct HomeView: View {
                     fallbackStats: extraStats,
                     pending: chatService.pendingApprovals
                 )
+                guard generation == loadGeneration else { return }
                 await MainActor.run {
                     primaryBranch = picked
                     dashboard = loaded
@@ -1906,6 +1944,7 @@ struct HomeView: View {
                     fallbackStats: nil,
                     pending: chatService.pendingApprovals
                 )
+                guard generation == loadGeneration else { return }
                 await MainActor.run {
                     primaryBranch = nil
                     dashboard = nil
@@ -1913,6 +1952,7 @@ struct HomeView: View {
                 }
             }
         } catch {
+            guard generation == loadGeneration, !keepsContent else { return }
             if error.finside_isCancellationLike { return }
             if !canViewFinancialData,
                let apiErr = error as? APIError,
@@ -2067,7 +2107,8 @@ private struct ApprovalsWhoopProgressView: View {
     /// Сколько ещё не обработано.
     private var remainingCount: Int {
         if stats.total > 0 {
-            return max(0, stats.total - processedCount)
+            // Ждать ответа могут и запросы вне выбранного периода.
+            return max(0, stats.total - processedCount, stats.pendingActionCount)
         }
         return max(stats.pendingActionCount, stats.pendingInPeriod)
     }
@@ -2087,7 +2128,7 @@ private struct ApprovalsWhoopProgressView: View {
             return "Все запросы обработаны"
         }
         if needsAction {
-            return "Требуется ваш ответ: \(remainingCount)"
+            return "Требуется ваш ответ: \(stats.pendingActionCount)"
         }
         return "Осталось согласовать \(remainingCount)"
     }
@@ -2098,11 +2139,11 @@ private struct ApprovalsWhoopProgressView: View {
                 HStack(spacing: 4) {
                     Text(centerLabel)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(remainingCount > 0 ? Color.white : .secondary)
+                        .foregroundStyle(remainingCount > 0 ? Color.primary : .secondary)
                     if remainingCount > 0 || stats.total > 0 {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(remainingCount > 0 ? Color.white.opacity(0.7) : Color(.tertiaryLabel))
+                            .foregroundStyle(Color(.tertiaryLabel))
                     }
                 }
                 .frame(maxWidth: .infinity)

@@ -167,6 +167,7 @@ struct DashboardApprovalItem: Codable, Identifiable, Hashable {
         self.init(
             id: pending.id,
             conversationId: pending.conversationId,
+            senderId: pending.senderId,
             senderName: pending.senderName,
             text: pending.text,
             payload: pending.payload,

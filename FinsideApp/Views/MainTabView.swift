@@ -100,6 +100,9 @@ struct MainTabView: View {
                 selectedTab = .chats
                 chatService.pendingOpenChatsTab = false
             }
+            if chatService.pendingNavigationConversationId != nil {
+                selectedTab = .chats
+            }
         }
         .onChange(of: chatService.pendingNavigationConversationId) { _, newId in
             if newId != nil {

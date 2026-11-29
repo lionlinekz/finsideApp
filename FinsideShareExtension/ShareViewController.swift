@@ -1,3 +1,4 @@
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
@@ -160,13 +161,54 @@ struct ShareView: View {
     }
 
     private func readSharedAccessToken() -> String? {
-        UserDefaults(suiteName: Self.appGroupSuite)?.string(forKey: Self.sharedAccessTokenKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .nilIfEmpty
+        ShareTokenStore.read(ShareTokenStore.accessKey)
+            ?? UserDefaults(suiteName: Self.appGroupSuite)?.string(forKey: Self.sharedAccessTokenKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .nilIfEmpty
+    }
+
+    /// Запрос с токеном; на 401 один раз обновляет его. Токен доступа живёт час,
+    /// а приложение могли давно не открывать.
+    private func authorizedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let token = readSharedAccessToken() else { throw ShareError.sessionExpired }
+        var request = request
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let first = try await URLSession.shared.data(for: request)
+        guard (first.1 as? HTTPURLResponse)?.statusCode == 401 else { return first }
+
+        let fresh = try await refreshAccessToken()
+        request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+        let second = try await URLSession.shared.data(for: request)
+        if (second.1 as? HTTPURLResponse)?.statusCode == 401 { throw ShareError.sessionExpired }
+        return second
+    }
+
+    private func refreshAccessToken() async throws -> String {
+        guard let refresh = ShareTokenStore.read(ShareTokenStore.refreshKey) else {
+            throw ShareError.sessionExpired
+        }
+        guard let url = URL(string: "\(Self.apiBaseURL)/auth/refresh/") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["refresh_token": refresh])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw ShareError.sessionExpired }
+        guard (200...299).contains(status) else { throw ShareError.server("Ошибка сервера (\(status))") }
+        let tokens = try JSONDecoder().decode(ShareRefreshResponse.self, from: data)
+        // Пока шёл запрос, в приложении могли выйти или сменить аккаунт.
+        guard ShareTokenStore.read(ShareTokenStore.refreshKey) == refresh else {
+            throw ShareError.sessionExpired
+        }
+        ShareTokenStore.save(ShareTokenStore.accessKey, tokens.accessToken)
+        ShareTokenStore.save(ShareTokenStore.refreshKey, tokens.refreshToken)
+        UserDefaults(suiteName: Self.appGroupSuite)?.set(tokens.accessToken, forKey: Self.sharedAccessTokenKey)
+        return tokens.accessToken
     }
 
     private func processSharedFile() async {
-        guard let token = readSharedAccessToken() else {
+        guard readSharedAccessToken() != nil else {
             status = .noAuth
             return
         }
@@ -183,19 +225,17 @@ struct ShareView: View {
             pendingFileData = (data, name)
             status = .uploading
 
-            let result = try await uploadStatement(data: data, fileName: name, token: token)
+            let result = try await uploadStatement(data: data, fileName: name)
             handleImportSuccess(result)
         } catch let err as ShareError {
-            if case .needsBankAccount(let iban, let code, let bankId) = err,
-               let token = readSharedAccessToken() {
+            if case .needsBankAccount(let iban, let code, let bankId) = err {
                 let (data, name) = pendingFileData ?? (Data(), fileName)
                 status = .needsBankAccount(ShareNeedsBankInfo(
                     iban: iban,
                     guessedBankCode: code,
                     guessedBankId: bankId,
                     fileData: data,
-                    fileName: name,
-                    token: token
+                    fileName: name
                 ))
             } else {
                 status = .error(err.localizedDescription)
@@ -231,7 +271,7 @@ struct ShareView: View {
 
             if availableBanks.isEmpty && addAccountError == nil {
                 ProgressView("Загрузка банков…")
-                    .task { await loadBanksForForm(token: info.token, info: info) }
+                    .task { await loadBanksForForm(info: info) }
             } else {
                 VStack(spacing: 12) {
                     Picker("Банк", selection: $selectedBankId) {
@@ -275,9 +315,9 @@ struct ShareView: View {
         }
     }
 
-    private func loadBanksForForm(token: String, info: ShareNeedsBankInfo) async {
+    private func loadBanksForForm(info: ShareNeedsBankInfo) async {
         do {
-            let banks = try await fetchBanks(token: token)
+            let banks = try await fetchBanks()
             await MainActor.run {
                 availableBanks = banks
                 ibanField = info.iban
@@ -304,21 +344,21 @@ struct ShareView: View {
         do {
             try await addBankAccount(
                 bankId: selectedBankId,
-                iban: ibanField.trimmingCharacters(in: .whitespaces),
-                token: info.token
+                iban: ibanField.trimmingCharacters(in: .whitespaces)
             )
 
             await MainActor.run { status = .uploading }
 
             let result = try await uploadStatement(
                 data: info.fileData,
-                fileName: info.fileName,
-                token: info.token
+                fileName: info.fileName
             )
             await MainActor.run { handleImportSuccess(result) }
         } catch {
             await MainActor.run {
                 isAddingAccount = false
+                // Счёт мог добавиться, а загрузка — нет: возвращаем форму с ошибкой.
+                status = .needsBankAccount(info)
                 addAccountError = error.localizedDescription
             }
         }
@@ -405,7 +445,7 @@ struct ShareView: View {
         throw ShareError.unsupportedType
     }
 
-    private func uploadStatement(data: Data, fileName: String, token: String) async throws -> ShareImportResponse {
+    private func uploadStatement(data: Data, fileName: String) async throws -> ShareImportResponse {
         let baseURL = Self.apiBaseURL
 
         guard let url = URL(string: "\(baseURL)/chat/import-statement/") else {
@@ -416,7 +456,8 @@ struct ShareView: View {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // Разбор крупной выписки на сервере дольше обычных 60 секунд.
+        request.timeoutInterval = 180
 
         var body = Data()
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
@@ -426,7 +467,7 @@ struct ShareView: View {
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         request.httpBody = body
 
-        let (responseData, response) = try await URLSession.shared.data(for: request)
+        let (responseData, response) = try await authorizedData(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
@@ -453,26 +494,24 @@ struct ShareView: View {
 
     // MARK: - Bank Account helpers (for inline add-account flow)
 
-    private func fetchBanks(token: String) async throws -> [ShareBankRef] {
+    private func fetchBanks() async throws -> [ShareBankRef] {
         let baseURL = Self.apiBaseURL
         guard let url = URL(string: "\(baseURL)/bank-accounts/banks/") else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let request = URLRequest(url: url)
+        let (data, _) = try await authorizedData(for: request)
         let resp = try JSONDecoder().decode(ShareBanksListResponse.self, from: data)
         return resp.banks
     }
 
-    private func addBankAccount(bankId: Int, iban: String, token: String) async throws {
+    private func addBankAccount(bankId: Int, iban: String) async throws {
         let baseURL = Self.apiBaseURL
         guard let url = URL(string: "\(baseURL)/bank-accounts/add/") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = ["bank_id": bankId, "iban": iban]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await authorizedData(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errMsg = json["error"] as? String {
@@ -486,6 +525,7 @@ struct ShareView: View {
 private enum ShareError: LocalizedError {
     case unsupportedType
     case server(String)
+    case sessionExpired
     case needsBankAccount(iban: String, guessedBankCode: String, guessedBankId: Int?)
 
     var errorDescription: String? {
@@ -494,9 +534,54 @@ private enum ShareError: LocalizedError {
             return "Нужен текстовый файл выписки (.txt). Если банк отдаёт PDF — сохраните как .txt или откройте выписку в приложении Finside."
         case .server(let msg):
             return msg
+        case .sessionExpired:
+            return "Сессия истекла. Откройте Finside, войдите снова и повторите отправку."
         case .needsBankAccount:
             return "Банковский счёт не зарегистрирован"
         }
+    }
+}
+
+/// Токены приложения в общей группе Keychain (см. `KeychainService` в приложении).
+private enum ShareTokenStore {
+    static let accessKey = "access_token"
+    static let refreshKey = "refresh_token"
+    private static let service = "kz.finside.app"
+
+    private static func query(_ key: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecAttrAccessGroup as String: ShareExtensionDefaults.suite,
+        ]
+    }
+
+    static func read(_ key: String) -> String? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
+    }
+
+    static func save(_ key: String, _ value: String) {
+        let attributes = [kSecValueData as String: Data(value.utf8)]
+        SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
+    }
+}
+
+private struct ShareRefreshResponse: Decodable {
+    let accessToken: String
+    let refreshToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
     }
 }
 
@@ -528,7 +613,6 @@ struct ShareNeedsBankInfo {
     let guessedBankId: Int?
     let fileData: Data
     let fileName: String
-    let token: String
 }
 
 struct ShareImportResponse: Codable {

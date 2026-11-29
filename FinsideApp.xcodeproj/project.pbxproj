@@ -169,9 +169,10 @@
 				};
 			};
 			buildConfigurationList = 42B2C37F2F63F08100AEFA80 /* Build configuration list for PBXProject "FinsideApp" */;
-			developmentRegion = en;
+			developmentRegion = ru;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				ru,
 				en,
 				Base,
 			);
@@ -354,13 +355,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = FinsideApp/FinsideApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleURLTypes = "({CFBundleURLName = \"$(MAIN_APP_BUNDLE_IDENTIFIER)\"; CFBundleURLSchemes = (finside); })";
+				INFOPLIST_FILE = "FinsideApp-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Finside;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Finside uses Face ID to unlock the app securely";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID нужен для быстрого и безопасного входа в Finside";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -402,13 +404,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = FinsideApp/FinsideApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleURLTypes = "({CFBundleURLName = \"$(MAIN_APP_BUNDLE_IDENTIFIER)\"; CFBundleURLSchemes = (finside); })";
+				INFOPLIST_FILE = "FinsideApp-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Finside;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Finside uses Face ID to unlock the app securely";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID нужен для быстрого и безопасного входа в Finside";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -448,7 +451,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = FinsideShareExtension/FinsideShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FinsideShareExtension/Info.plist;
@@ -481,7 +484,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = FinsideShareExtension/FinsideShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FinsideShareExtension/Info.plist;

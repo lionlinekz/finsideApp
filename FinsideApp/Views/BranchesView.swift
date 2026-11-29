@@ -3,6 +3,7 @@ import SwiftUI
 struct BranchesView: View {
     @State private var companies: [BranchCompany] = []
     @State private var loadError: String?
+    @State private var actionError: String?
     @State private var isLoading = true
     @State private var showAddCompany = false
     @State private var editCompany: BranchCompany?
@@ -50,6 +51,14 @@ struct BranchesView: View {
         }
         .task { await load() }
         .refreshable { await load() }
+        .alert(
+            "Не получилось",
+            isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
         .sheet(isPresented: $showAddCompany) {
             NavigationStack {
                 AddCompanySheet {
@@ -62,6 +71,7 @@ struct BranchesView: View {
             NavigationStack {
                 EditCompanySheet(company: company) {
                     editCompany = nil
+                    NotificationCenter.default.post(name: .finsideLedgerDidChange, object: nil)
                     Task { await load() }
                 }
             }
@@ -138,7 +148,7 @@ struct BranchesView: View {
             await load()
         } catch {
             await MainActor.run {
-                loadError = error.localizedDescription
+                actionError = error.localizedDescription
                 deletePointTarget = nil
             }
         }
@@ -289,15 +299,25 @@ struct AddCompanySheet: View {
                 TextField("Название", text: $name)
                 TextField("ИИН/БИН (12 цифр)", text: $bin)
                     .keyboardType(.numberPad)
+                    .onChange(of: bin) { _, value in
+                        let cleaned = String(value.filter(\.isNumber).prefix(12))
+                        if cleaned != value { bin = cleaned }
+                    }
                 TextField("Направление (необязательно)", text: $direction)
             }
 
             Section("Налоговый режим") {
                 Picker("Режим", selection: $taxMode) {
                     Text("Не указан").tag("")
-                    Text("Патент (1%)").tag("PATENT")
+                    // Патент недоступен для ТОО.
+                    if companyType != "TOO" {
+                        Text("Патент (1%)").tag("PATENT")
+                    }
                     Text("Упрощённый (3%)").tag("USN")
                     Text("Общий (10%)").tag("OUR")
+                }
+                .onChange(of: companyType) { _, type in
+                    if type == "TOO", taxMode == "PATENT" { taxMode = "" }
                 }
             }
 

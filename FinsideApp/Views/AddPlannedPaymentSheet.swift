@@ -221,6 +221,8 @@ struct AddPlannedPaymentSheet: View {
             }
             return
         }
+        selectedCategoryId = nil
+        selectedSubcategoryId = nil
         for category in expenseCategories {
             if let sub = category.subcategories.first(where: { $0.code == quickType.subcategoryCode }) {
                 selectedCategoryId = category.id

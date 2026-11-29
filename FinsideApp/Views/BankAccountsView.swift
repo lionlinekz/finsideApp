@@ -3,6 +3,7 @@ import SwiftUI
 struct BankAccountsView: View {
     @State private var accounts: [BankAccountItem] = []
     @State private var loadError: String?
+    @State private var actionError: String?
     @State private var isLoading = true
     @State private var showAdd = false
     @State private var deleteTarget: BankAccountItem?
@@ -46,6 +47,14 @@ struct BankAccountsView: View {
         }
         .task { await load() }
         .refreshable { await load() }
+        .alert(
+            "Не получилось",
+            isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
         .sheet(isPresented: $showAdd) {
             NavigationStack {
                 AddBankAccountSheet {
@@ -164,7 +173,7 @@ struct BankAccountsView: View {
             }
         } catch {
             await MainActor.run {
-                loadError = error.localizedDescription
+                actionError = error.localizedDescription
                 deleteTarget = nil
             }
         }
@@ -301,8 +310,6 @@ struct AddBankAccountSheet: View {
                               let match = resp.banks.first(where: { $0.code == preselectBankCode }) {
                         selectedBankId = match.id
                         isBankAutoDetected = true
-                    } else if let first = resp.banks.first {
-                        selectedBankId = first.id
                     }
                 }
                 isLoadingBanks = false

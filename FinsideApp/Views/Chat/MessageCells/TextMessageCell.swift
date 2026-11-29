@@ -2,10 +2,12 @@ import SwiftUI
 
 struct TextMessageCell: View {
     let message: ChatMessage
+    @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
 
     private var isOwnMessage: Bool {
-        message.senderId != nil && !message.isSystem
+        guard !message.isSystem, let senderId = message.senderId else { return false }
+        return senderId == appState.user?.id
     }
 
     var body: some View {

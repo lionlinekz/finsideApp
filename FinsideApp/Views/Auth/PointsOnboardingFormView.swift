@@ -10,6 +10,7 @@ struct PointsOnboardingFormView: View {
     private enum Stage {
         case loadingCompany
         case noCompany
+        case loadFailed
         case askPhysical
         case addingPoint
         case askMore
@@ -33,6 +34,19 @@ struct PointsOnboardingFormView: View {
                     ProgressView()
                 case .noCompany:
                     noCompanyContent
+                case .loadFailed:
+                    VStack(spacing: 14) {
+                        Text("Не удалось загрузить компанию")
+                            .font(.title3.bold())
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button("Повторить") { Task { await loadCompany() } }
+                            .buttonStyle(.borderedProminent)
+                    }
                 case .askPhysical:
                     askContent(
                         question: "У вас есть физический адрес или точка продаж?",
@@ -207,18 +221,21 @@ struct PointsOnboardingFormView: View {
     // MARK: - Действия
 
     private func loadCompany() async {
+        stage = .loadingCompany
+        errorMessage = nil
         do {
             let companies = try await APIService.shared.branches()
             company = companies.first
             stage = company == nil ? .noCompany : .askPhysical
         } catch {
-            stage = .noCompany
+            errorMessage = error.localizedDescription
+            stage = .loadFailed
         }
     }
 
     private func addPoint() {
         let name = pointName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, let companyId = company?.id else { return }
+        guard !isSaving, !name.isEmpty, let companyId = company?.id else { return }
         isFocused = false
         errorMessage = nil
         isSaving = true

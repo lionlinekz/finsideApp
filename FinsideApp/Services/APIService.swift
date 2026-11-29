@@ -3,7 +3,11 @@ import Foundation
 extension Notification.Name {
     /// Posted after access/refresh tokens are saved (login or refresh). WebSocket should reconnect.
     static let finsideTokensRefreshed = Notification.Name("finside.tokensRefreshed")
-    /// Все операции доходов/расходов в тенанте удалены (например из настроек).
+    /// Сервер больше не принимает refresh-токен — нужен повторный вход.
+    static let finsideSessionExpired = Notification.Name("finside.sessionExpired")
+    /// Сервер подтвердил покупку или продление вне экрана оплаты.
+    static let finsideSubscriptionChanged = Notification.Name("finside.subscriptionChanged")
+    /// Операции, остатки или согласования изменились — главной пора обновиться.
     static let finsideLedgerDidChange = Notification.Name("finside.ledgerDidChange")
 }
 
@@ -165,11 +169,25 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "Invalid URL"
+        case .invalidURL: return "Некорректный адрес запроса"
         case .serverError(let msg): return msg
-        case .unauthorized: return "Session expired"
-        case .networkError(let err): return err.localizedDescription
+        case .unauthorized: return "Сессия истекла. Войдите снова"
+        case .networkError(let err): return Self.networkMessage(err)
         case .needsBankAccount(let info): return info.errorMessage
+        }
+    }
+
+    private static func networkMessage(_ error: Error) -> String {
+        guard let urlError = error as? URLError else { return error.localizedDescription }
+        switch urlError.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return "Нет подключения к интернету"
+        case .timedOut:
+            return "Сервер не ответил вовремя. Попробуйте ещё раз"
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+            return "Не удалось связаться с сервером"
+        default:
+            return urlError.localizedDescription
         }
     }
 }
@@ -230,7 +248,19 @@ final class APIService {
 
     // MARK: - Refresh
 
+    /// Несколько запросов могут получить 401 одновременно — обновляем токен один раз на всех.
+    private var refreshTask: Task<RefreshResponse, Error>?
+
+    @discardableResult
     func refreshTokens() async throws -> RefreshResponse {
+        if let refreshTask { return try await refreshTask.value }
+        let task = Task { try await performRefresh() }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    private func performRefresh() async throws -> RefreshResponse {
         guard let raw = KeychainService.read(key: .refreshToken)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
@@ -238,16 +268,30 @@ final class APIService {
             throw APIError.unauthorized
         }
         let body: [String: String] = ["refresh_token": raw]
-        let data = try await post(path: "/auth/refresh/", body: body)
-        if let errResp = try? JSONDecoder().decode(ErrorResponse.self, from: data),
-           !errResp.error.isEmpty {
-            throw APIError.unauthorized
+        let result: Result<Data, Error>
+        do {
+            result = .success(try await post(path: "/auth/refresh/", body: body))
+        } catch {
+            result = .failure(error)
         }
-        let resp = try JSONDecoder().decode(RefreshResponse.self, from: data)
-        KeychainService.save(key: .accessToken, value: resp.accessToken)
-        KeychainService.save(key: .refreshToken, value: resp.refreshToken)
-        NotificationCenter.default.post(name: .finsideTokensRefreshed, object: nil)
-        return resp
+        // Пока шёл запрос, могли выйти или войти под другим аккаунтом.
+        guard KeychainService.read(key: .refreshToken)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == raw
+        else { throw APIError.unauthorized }
+
+        switch result {
+        case .failure(let error):
+            if let api = error as? APIError, case .unauthorized = api {
+                NotificationCenter.default.post(name: .finsideSessionExpired, object: nil)
+            }
+            throw error
+        case .success(let data):
+            let resp = try JSONDecoder().decode(RefreshResponse.self, from: data)
+            KeychainService.save(key: .accessToken, value: resp.accessToken)
+            KeychainService.save(key: .refreshToken, value: resp.refreshToken)
+            NotificationCenter.default.post(name: .finsideTokensRefreshed, object: nil)
+            return resp
+        }
     }
 
     // MARK: - Me
@@ -409,23 +453,23 @@ final class APIService {
 
     func sendChatMessage(conversationId: Int, text: String) async throws -> ChatMessage {
         let body: [String: String] = ["text": text, "message_type": "text"]
-        let data = try await postAuth(path: "/chat/conversations/\(conversationId)/messages/send/", body: body)
+        let data = try await postAuthJSONChecked(path: "/chat/conversations/\(conversationId)/messages/send/", json: body)
         return try JSONDecoder().decode(SingleMessageResponse.self, from: data).message
     }
 
     func createConversation(kind: String, title: String, participantIds: [Int]) async throws -> Conversation {
         let body: [String: Any] = ["kind": kind, "title": title, "participant_ids": participantIds]
-        let data = try await postAuthJSON(path: "/chat/conversations/create/", json: body)
+        let data = try await postAuthJSONChecked(path: "/chat/conversations/create/", json: body)
         return try JSONDecoder().decode(SingleConversationResponse.self, from: data).conversation
     }
 
     func markConversationRead(conversationId: Int) async throws {
-        _ = try await postAuth(path: "/chat/conversations/\(conversationId)/read/", body: [:])
+        _ = try await postAuthJSONChecked(path: "/chat/conversations/\(conversationId)/read/", json: [:])
     }
 
     /// Удаляет все сообщения в канале на сервере (для всех участников).
     func clearConversationHistory(conversationId: Int) async throws {
-        _ = try await postAuth(path: "/chat/conversations/\(conversationId)/clear/", body: [:])
+        _ = try await postAuthJSONChecked(path: "/chat/conversations/\(conversationId)/clear/", json: [:])
     }
 
     /// Отправить одно или несколько изображений (multipart) с опциональной подписью.
@@ -450,8 +494,7 @@ final class APIService {
     func chatContacts(query: String = "") async throws -> ChatContactsResponse {
         var path = "/chat/contacts/"
         if !query.isEmpty {
-            let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            path += "?q=\(q)"
+            path += "?q=\(query.forURLQuery)"
         }
         let data = try await get(path: path)
         return try JSONDecoder().decode(ChatContactsResponse.self, from: data)
@@ -481,7 +524,7 @@ final class APIService {
         if let tenantSchema, !tenantSchema.isEmpty {
             body["tenant_schema"] = tenantSchema
         }
-        _ = try await postAuth(path: "/invoices/\(invoiceId)/approve/", body: body)
+        _ = try await postAuthJSONChecked(path: "/invoices/\(invoiceId)/approve/", json: body)
     }
 
     func rejectInvoice(invoiceId: Int, tenantSchema: String?) async throws {
@@ -489,7 +532,7 @@ final class APIService {
         if let tenantSchema, !tenantSchema.isEmpty {
             body["tenant_schema"] = tenantSchema
         }
-        _ = try await postAuth(path: "/invoices/\(invoiceId)/reject/", body: body)
+        _ = try await postAuthJSONChecked(path: "/invoices/\(invoiceId)/reject/", json: body)
     }
 
     func markMoneySent(messageId: Int) async throws -> ChatMessage {
@@ -543,12 +586,16 @@ final class APIService {
         _ = try await postAuthJSONChecked(path: "/devices/register/", json: body)
     }
 
-    /// Удалить device-token (например, при logout / выключении уведомлений).
-    func unregisterDeviceToken(token: String) async throws {
-        _ = try await postAuthJSONChecked(
-            path: "/devices/unregister/",
-            json: ["token": token]
-        )
+    /// Удалить device-token при выходе. Токен доступа передаётся явно: к моменту
+    /// запроса локальная сессия уже очищена.
+    func unregisterDeviceToken(token: String, accessToken: String) async throws {
+        guard let url = URL(string: baseURL + "/devices/unregister/") else { throw APIError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["token": token])
+        _ = try await URLSession.shared.data(for: request)
     }
 
     /// Создать новый запрос на согласование. Сервер:
@@ -604,7 +651,7 @@ final class APIService {
     }
 
     func toggleCalendarEvent(eventId: Int) async throws -> CalendarEvent {
-        let data = try await postAuth(path: "/calendar/events/\(eventId)/toggle/", body: [:])
+        let data = try await postAuthJSONChecked(path: "/calendar/events/\(eventId)/toggle/", json: [:])
         return try JSONDecoder().decode(ToggleEventResponse.self, from: data).event
     }
 
@@ -1125,6 +1172,9 @@ final class APIService {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse,
                !(200...299).contains(http.statusCode) {
+                if path.hasPrefix("/auth/refresh/"), http.statusCode == 401 {
+                    throw APIError.unauthorized
+                }
                 if let errResp = try? JSONDecoder().decode(ErrorResponse.self, from: data),
                    !errResp.error.isEmpty {
                     let msg = path.hasPrefix("/auth/login/")
@@ -1154,60 +1204,6 @@ final class APIService {
                 throw APIError.serverError(errResp.error)
             }
             throw error
-        }
-    }
-
-    private func postAuth(path: String, body: [String: String], isRetry: Bool = false) async throws -> Data {
-        guard let url = URL(string: baseURL + path) else { throw APIError.invalidURL }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token = KeychainService.read(key: .accessToken)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONEncoder().encode(body)
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                if !isRetry {
-                    _ = try await refreshTokens()
-                    return try await postAuth(path: path, body: body, isRetry: true)
-                }
-                throw APIError.unauthorized
-            }
-            return data
-        } catch let err as APIError {
-            throw err
-        } catch {
-            throw APIError.networkError(error)
-        }
-    }
-
-    private func postAuthJSON(path: String, json: [String: Any], isRetry: Bool = false) async throws -> Data {
-        guard let url = URL(string: baseURL + path) else { throw APIError.invalidURL }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token = KeychainService.read(key: .accessToken)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: json)
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                if !isRetry {
-                    _ = try await refreshTokens()
-                    return try await postAuthJSON(path: path, json: json, isRetry: true)
-                }
-                throw APIError.unauthorized
-            }
-            return data
-        } catch let err as APIError {
-            throw err
-        } catch {
-            throw APIError.networkError(error)
         }
     }
 

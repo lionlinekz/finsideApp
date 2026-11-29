@@ -60,6 +60,15 @@ struct OnboardingTasksView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 28)
 
+                if let error = appState.errorMessage {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 16)
+                }
+
                 Spacer(minLength: 24)
 
                 HStack(spacing: 20) {
@@ -80,6 +89,7 @@ struct OnboardingTasksView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appPlainBackground)
+        .refreshable { await appState.refreshAndReroute() }
         .sheet(isPresented: $showDeleteAccount) {
             NavigationStack {
                 DeleteAccountView()

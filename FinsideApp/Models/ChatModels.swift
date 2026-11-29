@@ -28,10 +28,8 @@ struct Conversation: Codable, Identifiable, Hashable {
         case createdAt = "created_at"
     }
 
-    static func == (lhs: Conversation, rhs: Conversation) -> Bool {
-        lhs.id == rhs.id
-    }
-
+    /// `==` намеренно по всем полям: иначе SwiftUI не перерисует строку списка
+    /// при новом сообщении или смене счётчика непрочитанных.
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
     }
@@ -391,6 +389,7 @@ struct PendingApprovalsResponse: Codable {
 struct PendingApprovalItem: Codable, Identifiable {
     let id: Int
     let conversationId: Int
+    let senderId: Int?
     let senderName: String
     let text: String
     let payload: MessagePayload
@@ -400,6 +399,7 @@ struct PendingApprovalItem: Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, text, payload
         case conversationId = "conversation_id"
+        case senderId = "sender_id"
         case senderName = "sender_name"
         case createdAt = "created_at"
         case conversationTitle = "conversation_title"
@@ -413,7 +413,7 @@ struct PendingApprovalItem: Codable, Identifiable {
 
     var approvalSnapshot: ApprovalSnapshot {
         ApprovalSnapshot(
-            senderId: nil,
+            senderId: senderId,
             senderName: senderName,
             text: text,
             payload: payload,

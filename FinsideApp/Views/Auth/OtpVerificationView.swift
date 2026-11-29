@@ -121,7 +121,12 @@ struct OtpVerificationView: View {
                 .frame(width: 1, height: 1)
                 .onChange(of: code) { _, newValue in
                     let digits = newValue.filter(\.isNumber)
-                    code = String(digits.prefix(codeLength))
+                    let cleaned = String(digits.prefix(codeLength))
+                    // Присваивание вызовет onChange ещё раз — отправим код там, один раз.
+                    guard cleaned == newValue else {
+                        code = cleaned
+                        return
+                    }
                     if code.count == codeLength {
                         submit()
                     }
@@ -224,6 +229,11 @@ struct OtpVerificationView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .padding(.top, 24)
+
+            Button("Выйти") { appState.logout() }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 12)
         }
     }
 
@@ -236,6 +246,7 @@ struct OtpVerificationView: View {
     }
 
     private func submit() {
+        guard stage == .entering, !appState.isLoading else { return }
         isFocused = false
         Task {
             let accepted = await appState.verifyOtp(email: email, code: code)

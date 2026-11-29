@@ -20,9 +20,9 @@ enum BiometricService {
 
     static var isAvailable: Bool { availableType != .none }
 
-    static func authenticate(reason: String = "Unlock Finside") async -> Bool {
+    static func authenticate(reason: String = "Вход в Finside") async -> Bool {
         let context = LAContext()
-        context.localizedCancelTitle = "Use PIN"
+        context.localizedCancelTitle = "Ввести PIN"
         do {
             return try await context.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,

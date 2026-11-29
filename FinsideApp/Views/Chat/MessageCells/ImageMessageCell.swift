@@ -3,13 +3,15 @@ import SwiftUI
 /// Сообщение «как iMessage с фото»: один или несколько image-attachments + опциональная подпись.
 struct ImageMessageCell: View {
     let message: ChatMessage
+    @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     @State private var fullScreenAttachment: ChatAttachment?
 
     private var images: [ChatAttachment] { message.imageAttachments }
 
     private var isOwn: Bool {
-        message.senderId != nil && !message.isSystem
+        guard !message.isSystem, let senderId = message.senderId else { return false }
+        return senderId == appState.user?.id
     }
 
     var body: some View {
@@ -69,10 +71,10 @@ struct ImageMessageCell: View {
                 columns: [GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3)],
                 spacing: 3
             ) {
-                ForEach(images.prefix(4)) { att in
+                ForEach(Array(images.prefix(4).enumerated()), id: \.element.id) { index, att in
                     imageThumbnail(att, aspect: 1.0)
                         .overlay(alignment: .bottomTrailing) {
-                            if att.id == images[3].id && images.count > 4 {
+                            if index == 3, images.count > 4 {
                                 Text("+\(images.count - 4)")
                                     .font(.headline.weight(.bold))
                                     .foregroundStyle(.white)

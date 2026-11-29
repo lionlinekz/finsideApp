@@ -47,7 +47,11 @@ enum DashboardRingPalette {
     /// 1. Продажи — #2A4A73 (синий). Своё значение, не alias на
     /// `DashboardPalette.sales` — чтобы не красить этим же цветом другие
     /// места в приложении, которые используют `DashboardPalette` напрямую.
-    static let revenue = Color(red: 0x2A / 255, green: 0x4A / 255, blue: 0x73 / 255)
+    /// В тёмной теме — светлее: исходный синий на тёмно-синей карточке не читается.
+    static let revenue = Color(uiColor: AppBackground.dynamic(
+        light: UIColor(red: 0x2A / 255, green: 0x4A / 255, blue: 0x73 / 255, alpha: 1),
+        dark: UIColor(red: 0x7F / 255, green: 0xA8 / 255, blue: 0xDE / 255, alpha: 1)
+    ))
 
     /// 2. Остаток — #4CAE85.
     static let balance = DashboardPalette.income

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// «Новый чат» — выбор собеседника из команды или из других пользователей Winside.
+/// «Новый чат» — выбор собеседника из команды или из других пользователей Finside.
 /// Аналог экрана iMessage / WhatsApp при создании нового чата.
 struct NewChatContactsView: View {
     @Environment(ChatService.self) private var chatService
@@ -28,9 +28,13 @@ struct NewChatContactsView: View {
                     }
                 }
                 .searchable(text: $query, prompt: "Имя, фамилия или email")
-                .task { await load() }
-                .onChange(of: query) { _, _ in
-                    Task { await load() }
+                .task(id: query) {
+                    // Ждём паузу в наборе; новый ввод отменяет прежний запрос.
+                    if !query.isEmpty {
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }
+                    guard !Task.isCancelled else { return }
+                    await load()
                 }
         }.appScreenBackground()
     }
@@ -51,7 +55,7 @@ struct NewChatContactsView: View {
                     }
                 }
                 if !others.isEmpty {
-                    Section("Другие пользователи Winside") {
+                    Section("Другие пользователи Finside") {
                         ForEach(others) { contact in
                             contactRow(contact)
                         }
@@ -140,6 +144,12 @@ struct NewChatContactsView: View {
             Image(systemName: "person.2.slash")
                 .font(.system(size: 48))
                 .foregroundStyle(.tertiary)
+            if let errorText {
+                Text(errorText)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
             Text(query.isEmpty ? "Пока нет контактов" : "Никого не найдено")
                 .font(.headline)
                 .foregroundStyle(.secondary)

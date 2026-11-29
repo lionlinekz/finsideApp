@@ -22,6 +22,7 @@ struct ChatDetailView: View {
     @State private var pickedItems: [PhotosPickerItem] = []
     @State private var pendingImages: [PendingImage] = []
     @State private var isSendingImages = false
+    @State private var actionError: String?
     @State private var photoPickerPresented = false
 
     struct PendingImage: Identifiable {
@@ -44,7 +45,7 @@ struct ChatDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    loadOlderControl
+                    loadOlderControl(proxy)
 
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, msg in
                         dayDividerBetween(
@@ -67,7 +68,7 @@ struct ChatDetailView: View {
                     isInputFocused = false
                 }
             )
-            .onChange(of: messages.count) { _, _ in
+            .onChange(of: messages.last?.id) { _, _ in
                 if let last = messages.last {
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                         proxy.scrollTo(last.id, anchor: .bottom)
@@ -134,8 +135,24 @@ struct ChatDetailView: View {
             }
         }
         .task {
-            hasMore = await chatService.loadMessages(conversationId: conversation.id)
+            if let more = await chatService.loadMessages(conversationId: conversation.id) {
+                hasMore = more
+            }
             await chatService.markRead(conversationId: conversation.id)
+        }
+        .onAppear { chatService.activeConversationId = conversation.id }
+        .onDisappear {
+            if chatService.activeConversationId == conversation.id {
+                chatService.activeConversationId = nil
+            }
+        }
+        .alert(
+            "Не получилось",
+            isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
         }
     }
 
@@ -186,10 +203,10 @@ struct ChatDetailView: View {
     // MARK: - Load older
 
     @ViewBuilder
-    private var loadOlderControl: some View {
+    private func loadOlderControl(_ proxy: ScrollViewProxy) -> some View {
         if hasMore {
             Button {
-                Task { await loadOlder() }
+                Task { await loadOlder(proxy) }
             } label: {
                 HStack(spacing: 6) {
                     if isLoadingMore {
@@ -401,6 +418,7 @@ struct ChatDetailView: View {
         let text = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if !pendingImages.isEmpty {
+            let restoreImages = pendingImages
             let images = pendingImages.map { ($0.data, $0.fileName, $0.mimeType) }
             let caption = text
             messageText = ""
@@ -411,10 +429,15 @@ struct ChatDetailView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             #endif
             Task {
-                _ = await chatService.sendImages(
+                let sent = await chatService.sendImages(
                     conversationId: conversation.id, images: images, caption: caption
                 )
                 isSendingImages = false
+                if !sent {
+                    pendingImages = restoreImages + pendingImages
+                    restoreText(caption)
+                    actionError = chatService.error ?? "Не удалось отправить фото"
+                }
             }
             return
         }
@@ -425,8 +448,17 @@ struct ChatDetailView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
         Task {
-            await chatService.sendMessage(conversationId: conversation.id, text: text)
+            if await !chatService.sendMessage(conversationId: conversation.id, text: text) {
+                restoreText(text)
+                actionError = chatService.error ?? "Не удалось отправить сообщение"
+            }
         }
+    }
+
+    /// Неотправленный текст возвращаем в поле, не затирая набранное за это время.
+    private func restoreText(_ text: String) {
+        guard !text.isEmpty else { return }
+        messageText = messageText.isEmpty ? text : "\(text)\n\(messageText)"
     }
 
     @MainActor
@@ -454,17 +486,26 @@ struct ChatDetailView: View {
         pickedItems = []
     }
 
-    private func loadOlder() async {
+    private func loadOlder(_ proxy: ScrollViewProxy) async {
         guard !isLoadingMore, let firstMsg = messages.first else { return }
         isLoadingMore = true
-        hasMore = await chatService.loadMessages(conversationId: conversation.id, before: firstMsg.id)
+        if let more = await chatService.loadMessages(conversationId: conversation.id, before: firstMsg.id) {
+            hasMore = more
+            // Остаёмся на том же месте, а не прыгаем к самому старому.
+            DispatchQueue.main.async { proxy.scrollTo(firstMsg.id, anchor: .top) }
+        } else {
+            actionError = chatService.error
+        }
         isLoadingMore = false
     }
 
     private func performClearChat() async {
         isInputFocused = false
-        await chatService.clearConversationHistory(conversationId: conversation.id)
-        hasMore = false
+        if await chatService.clearConversationHistory(conversationId: conversation.id) {
+            hasMore = false
+        } else {
+            actionError = chatService.error ?? "Не удалось очистить чат"
+        }
     }
 }
 

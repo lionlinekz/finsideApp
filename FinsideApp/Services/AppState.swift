@@ -38,6 +38,8 @@ enum AuthScreen: Equatable {
     /// Обязательные задачи после оплаты. Пока не все выполнены, именно этот
     /// экран показывается вместо главной — см. `AppState.onboardingTasksCompleted`.
     case onboardingTasks
+    /// Профиль ещё не загружен: неизвестно, открывать главную или онбординг.
+    case loadingAccount
     case main
 }
 
@@ -45,12 +47,22 @@ enum AuthScreen: Equatable {
 @Observable
 final class AppState {
     private static let appearanceStorageKey = "finside.appearance"
-    private static let tasksStorageKey = "finside.task_items.v1"
+    /// Заметки прежних версий — без привязки к аккаунту.
+    private static let legacyTasksStorageKey = "finside.task_items.v1"
+
+    private static func tasksStorageKey(userId: Int) -> String {
+        "finside.task_items.v2.\(userId)"
+    }
 
     var currentScreen: AuthScreen = .login
     /// Deep link из Share Extension, если приложение ещё на экране PIN / логина.
     var pendingChatOpenConversationId: Int?
-    var user: UserInfo?
+    var user: UserInfo? {
+        didSet {
+            cacheUser()
+            loadTasksForCurrentUser()
+        }
+    }
     var isLoading = false
     var errorMessage: String?
 
@@ -58,9 +70,8 @@ final class AppState {
     var taskItems: [TaskItem] = []
 
     /// Выполненные задачи онбординга хранятся на сервере (`user`), привязаны
-    /// к аккаунту — не к устройству. Пока `user` не загружен, считаем, что
-    /// онбординг ещё не пройден: тот же приём, что и у `needsPaywall`, —
-    /// безопасный дефолт, который поправит ближайший `refreshAuthenticatedUser()`.
+    /// к аккаунту — не к устройству. Пока `user` не загружен, показываем
+    /// `.loadingAccount`, а не онбординг.
     var onboardingTasksCompleted: Bool {
         guard let done = user?.onboardingCompletedTasks else { return false }
         return OnboardingTask.all.allSatisfy { done.contains($0.id) }
@@ -75,7 +86,12 @@ final class AppState {
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.appearanceStorageKey)
         self.appearancePreference = saved.flatMap { AppearancePreference(rawValue: $0) } ?? .system
-        loadTasksFromStorage()
+        if KeychainService.hasTokens,
+           let cached = KeychainService.read(key: .cachedUser),
+           let cachedUser = try? JSONDecoder().decode(UserInfo.self, from: Data(cached.utf8)) {
+            user = cachedUser
+        }
+        loadTasksForCurrentUser()
         determineInitialScreen()
     }
 
@@ -299,21 +315,55 @@ final class AppState {
     /// Общий выход с экрана блокировки: сразу на главный, затем сверка подписки.
     private func unlockToMain() {
         routeToMainOrOnboarding()
-        Task {
-            await refreshAuthenticatedUser()
-            // Подписка могла закончиться, пока приложение было закрыто.
-            if user?.needsPaywall == true {
-                currentScreen = .paywall
-            } else if currentScreen == .onboardingTasks, onboardingTasksCompleted {
-                // Онбординг могли завершить на другом устройстве — кэш был устаревшим.
-                currentScreen = .main
-            }
-        }
+        // `.loadingAccount` загружает профиль сам.
+        guard currentScreen != .loadingAccount else { return }
+        Task { await refreshAndReroute() }
     }
 
     /// Главная доступна только после обязательных задач онбординга.
     private func routeToMainOrOnboarding() {
+        guard user != nil else {
+            currentScreen = .loadingAccount
+            return
+        }
         currentScreen = onboardingTasksCompleted ? .main : .onboardingTasks
+    }
+
+    /// Загрузить профиль на экране ожидания. `false` — не вышло, можно повторить.
+    func loadAccount() async -> Bool {
+        await refreshAuthenticatedUser()
+        guard currentScreen == .loadingAccount else { return true }
+        guard let user else { return false }
+        if user.needsPaywall {
+            currentScreen = .paywall
+        } else {
+            routeToMainOrOnboarding()
+        }
+        return true
+    }
+
+    /// Сверка с сервером: подписка могла закончиться, онбординг — завершиться на другом устройстве.
+    func refreshAndReroute() async {
+        await refreshAuthenticatedUser()
+        guard currentScreen == .main || currentScreen == .onboardingTasks else { return }
+        if user?.needsPaywall == true {
+            currentScreen = .paywall
+        } else if currentScreen == .onboardingTasks, onboardingTasksCompleted {
+            currentScreen = .main
+        }
+    }
+
+    /// Подписку могли подтвердить, пока открыт экран оплаты.
+    func recheckSubscription() async {
+        guard currentScreen == .paywall else { return }
+        await refreshAuthenticatedUser()
+        guard currentScreen == .paywall, let user, !user.needsPaywall else { return }
+        errorMessage = nil
+        if KeychainService.hasPin {
+            routeToMainOrOnboarding()
+        } else {
+            currentScreen = .pinSetup
+        }
     }
 
     // MARK: - Блокировка при сворачивании
@@ -344,7 +394,10 @@ final class AppState {
     func refreshAuthenticatedUser() async {
         guard KeychainService.hasTokens else { return }
         do {
-            user = try await APIService.shared.me()
+            let fresh = try await APIService.shared.me()
+            // Пока шёл запрос, пользователь мог выйти.
+            guard KeychainService.hasTokens else { return }
+            user = fresh
         } catch {
             // истёк токен — остаёмся без обновления; сеть восстановится при следующем запросе
         }
@@ -353,12 +406,18 @@ final class AppState {
     // MARK: - Онбординг
 
     /// Отмечает задачу выполненной на сервере (привязано к аккаунту) и, если
-    /// это была последняя, открывает главную. Сеть моргнула — задача просто
-    /// останется невыполненной, и пользователь откроет её снова при следующем визите.
+    /// это была последняя, открывает главную. Не вышло — показываем ошибку в чек-листе.
     func completeOnboardingTask(_ id: String) {
         Task {
-            guard let updated = try? await APIService.shared.completeOnboardingTask(id: id) else { return }
-            user = updated
+            errorMessage = nil
+            do {
+                user = try await APIService.shared.completeOnboardingTask(id: id)
+            } catch {
+                if currentScreen == .onboardingTasks {
+                    errorMessage = "Не удалось отметить задачу: \(error.localizedDescription)"
+                }
+                return
+            }
             if currentScreen == .onboardingTasks, onboardingTasksCompleted {
                 currentScreen = .main
             }
@@ -368,23 +427,34 @@ final class AppState {
     // MARK: - Logout
 
     func logout() {
-        // Отписать устройство от push до того, как чистим JWT.
-        Task { await PushRegistrationService.shared.unregisterCurrent() }
+        if let accessToken = KeychainService.read(key: .accessToken) {
+            PushRegistrationService.shared.unregister(accessToken: accessToken)
+        }
         clearLocalSession()
+        errorMessage = nil
+    }
+
+    /// Refresh-токен больше не действует — на экран входа.
+    func handleSessionExpired() {
+        guard currentScreen != .login, KeychainService.hasTokens else { return }
+        clearLocalSession()
+        errorMessage = "Сессия истекла. Войдите снова"
     }
 
     /// Удаляет аккаунт на сервере и выходит. Push-токен сервер удаляет сам вместе с пользователем.
     func deleteAccount() async throws {
         try await APIService.shared.deleteAccount()
+        if let id = user?.id {
+            UserDefaults.standard.removeObject(forKey: Self.tasksStorageKey(userId: id))
+        }
         clearLocalSession()
     }
 
     private func clearLocalSession() {
-        KeychainService.clearAll()
+        // Заметки остаются в хранилище аккаунта и вернутся при следующем входе.
         user = nil
+        KeychainService.clearAll()
         pendingChatOpenConversationId = nil
-        taskItems = []
-        UserDefaults.standard.removeObject(forKey: Self.tasksStorageKey)
         currentScreen = .login
     }
 
@@ -414,15 +484,36 @@ final class AppState {
         persistTasks()
     }
 
-    private func loadTasksFromStorage() {
-        guard let data = UserDefaults.standard.data(forKey: Self.tasksStorageKey),
-              let list = try? JSONDecoder().decode([TaskItem].self, from: data)
+    private func cacheUser() {
+        guard let user,
+              let data = try? JSONEncoder().encode(user),
+              let json = String(data: data, encoding: .utf8)
         else { return }
-        taskItems = list
+        KeychainService.save(key: .cachedUser, value: json)
+    }
+
+    private var tasksOwnerId: Int?
+
+    private func loadTasksForCurrentUser() {
+        guard let id = user?.id else {
+            tasksOwnerId = nil
+            taskItems = []
+            return
+        }
+        guard id != tasksOwnerId else { return }
+        tasksOwnerId = id
+        let defaults = UserDefaults.standard
+        let key = Self.tasksStorageKey(userId: id)
+        if let legacy = defaults.data(forKey: Self.legacyTasksStorageKey) {
+            if defaults.data(forKey: key) == nil { defaults.set(legacy, forKey: key) }
+            defaults.removeObject(forKey: Self.legacyTasksStorageKey)
+        }
+        taskItems = defaults.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode([TaskItem].self, from: $0) } ?? []
     }
 
     private func persistTasks() {
-        guard let data = try? JSONEncoder().encode(taskItems) else { return }
-        UserDefaults.standard.set(data, forKey: Self.tasksStorageKey)
+        guard let id = tasksOwnerId, let data = try? JSONEncoder().encode(taskItems) else { return }
+        UserDefaults.standard.set(data, forKey: Self.tasksStorageKey(userId: id))
     }
 }

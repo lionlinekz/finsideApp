@@ -36,7 +36,12 @@ struct PaywallView: View {
                 }
             }
             .background(Color.appPlainBackground)
-            .task { await load() }
+            .task {
+                await load()
+                if await store.confirmUnfinishedTransactions() {
+                    await appState.recheckSubscription()
+                }
+            }
         }
     }
 

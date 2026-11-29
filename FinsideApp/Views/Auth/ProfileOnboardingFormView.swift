@@ -128,6 +128,7 @@ struct ProfileOnboardingFormView: View {
             Text("Селфи · опционально")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .fixedSize()
                 .offset(y: 118)
         }
         .padding(.bottom, 16)
