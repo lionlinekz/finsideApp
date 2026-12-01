@@ -69,17 +69,19 @@ struct PaywallView: View {
                     .padding(.top, 28)
                 }
 
-                if let errorMessage {
+                if !plans.isEmpty {
+                    SubscriptionBenefits()
+                        .padding(.horizontal, 24)
+                        .padding(.top, 20)
+                }
+
+                if plans.isEmpty, let errorMessage {
                     Text(errorMessage)
                         .font(.footnote)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                         .padding(.top, 16)
-                }
-
-                if !plans.isEmpty {
-                    purchaseButton
                 }
 
                 #if DEBUG
@@ -91,6 +93,37 @@ struct PaywallView: View {
                 footer
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if !plans.isEmpty { purchaseBar }
+        }
+    }
+
+    /// Кнопка и ошибка всегда на виду: на маленьких экранах список того,
+    /// что входит в подписку, уводит их за край.
+    private var purchaseBar: some View {
+        VStack(spacing: 10) {
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+            if hasPurchasableProduct {
+                purchaseButton
+            } else {
+                Text("App Store не отдал подписку. Проверьте интернет и обновите.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Обновить") { Task { await load() } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 
     private var header: some View {
@@ -98,7 +131,7 @@ struct PaywallView: View {
             Text("Подписка Finside")
                 .font(.title.bold())
 
-            Text("Деньги компании в одном месте: счета, выписки, согласования")
+            Text("Доступ ко всем функциям приложения для вашей компании и сотрудников")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -190,8 +223,6 @@ struct PaywallView: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        .padding(.horizontal, 24)
-        .padding(.top, 28)
         .disabled(selectedProduct == nil || store.isPurchasing)
     }
 
@@ -224,7 +255,7 @@ struct PaywallView: View {
             .font(.subheadline)
             .disabled(isRestoring)
 
-            Text("Подписка продлевается автоматически, пока её не отменить в настройках Apple ID — не позднее чем за 24 часа до конца текущего периода.")
+            Text("Для работы в приложении нужна подписка. Оплата списывается с Apple ID при подтверждении покупки. Подписка продлевается автоматически, пока её не отменить в настройках Apple ID — не позднее чем за 24 часа до конца текущего периода.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -324,6 +355,43 @@ struct PaywallView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// Что человек получает за цену подписки (App Store 3.1.2(c)).
+/// Только то, что действительно есть в приложении.
+struct SubscriptionBenefits: View {
+    private static let items: [(icon: String, title: String, detail: String)] = [
+        ("doc.text", "Загрузка банковских выписок", "Операции из выписки попадают в учёт"),
+        ("wand.and.stars", "Категории и правила", "Доходы и расходы раскладываются по вашим правилам"),
+        ("chart.pie", "Финансы на одном экране", "Поступления, расходы и остатки по счетам"),
+        ("checkmark.seal", "Согласование платежей", "Запросы, решения и квитанции в чате с командой"),
+        ("calendar", "Платёжный календарь", "Плановые платежи и отметка об оплате"),
+        ("person.2", "Команда и филиалы", "Сотрудники с ролями, филиалы и банковские счета"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Что входит в подписку")
+                .font(.headline)
+            ForEach(Self.items, id: \.title) { item in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: item.icon)
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(item.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

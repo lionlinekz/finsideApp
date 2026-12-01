@@ -463,6 +463,28 @@ final class APIService {
         return try JSONDecoder().decode(SingleConversationResponse.self, from: data).conversation
     }
 
+    // MARK: - Жалобы и блокировки
+
+    func reportMessage(id: Int, reason: ReportReason) async throws {
+        _ = try await postAuthJSONChecked(
+            path: "/chat/messages/\(id)/report/",
+            json: ["reason": reason.rawValue]
+        )
+    }
+
+    func blockUser(id: Int) async throws {
+        _ = try await postAuthJSONChecked(path: "/chat/users/\(id)/block/", json: [:])
+    }
+
+    func unblockUser(id: Int) async throws {
+        _ = try await postAuthJSONChecked(path: "/chat/users/\(id)/unblock/", json: [:])
+    }
+
+    func blockedUsers() async throws -> [BlockedUser] {
+        let data = try await get(path: "/chat/blocked/")
+        return try JSONDecoder().decode(BlockedUsersResponse.self, from: data).blocked
+    }
+
     func markConversationRead(conversationId: Int) async throws {
         _ = try await postAuthJSONChecked(path: "/chat/conversations/\(conversationId)/read/", json: [:])
     }

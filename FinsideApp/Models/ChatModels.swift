@@ -67,6 +67,32 @@ struct Conversation: Codable, Identifiable, Hashable {
     }
 }
 
+// MARK: - Жалобы и блокировки
+
+enum ReportReason: String, CaseIterable, Identifiable {
+    case spam, abuse, fraud, other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .spam: return "Спам"
+        case .abuse: return "Оскорбления или угрозы"
+        case .fraud: return "Мошенничество"
+        case .other: return "Другое"
+        }
+    }
+}
+
+struct BlockedUser: Codable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+}
+
+struct BlockedUsersResponse: Codable {
+    let blocked: [BlockedUser]
+}
+
 // MARK: - Message
 
 enum MessageType: String, Codable {

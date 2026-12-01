@@ -45,19 +45,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        return true
+    }
 
-        // Запросить разрешение на уведомления (для локальных бэннеров).
+    /// Запросить разрешение на уведомления (для локальных бэннеров). Вызывается
+    /// после входа: до него непонятно, о чём приложение собирается уведомлять.
+    static func requestNotificationPermission() {
         // Регистрироваться в APNs пытаемся только если есть entitlement —
         // иначе iOS вернёт ошибку «no valid 'aps-environment' entitlement».
         UNUserNotificationCenter.current().requestAuthorization(
             options: [.alert, .badge, .sound]
         ) { granted, _ in
-            guard granted, Self.isPushNotificationsEntitled else { return }
+            guard granted, isPushNotificationsEntitled else { return }
             DispatchQueue.main.async {
                 UIApplication.shared.registerForRemoteNotifications()
             }
         }
-        return true
     }
 
     // MARK: - APNs registration

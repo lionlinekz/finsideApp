@@ -24,6 +24,8 @@ final class ChatService {
     var inFlightMoneySent: Set<Int> = []
 
     private(set) var totalUnreadCount = 0
+    /// Кого заблокировал текущий пользователь.
+    private(set) var blockedUsers: [BlockedUser] = []
 
     private let ws = WebSocketClient()
     var messagesByConversation: [Int: [ChatMessage]] = [:]
@@ -68,6 +70,7 @@ final class ChatService {
     func start() {
         ws.connect()
         Task {
+            await loadBlockedUsers()
             await loadConversations()
             await loadPendingApprovals()
         }
@@ -88,6 +91,7 @@ final class ChatService {
         sessionGeneration += 1
         ws.reset()
         conversations = []
+        blockedUsers = []
         pendingApprovals = []
         liveNotifications = []
         messagesByConversation = [:]
@@ -105,6 +109,7 @@ final class ChatService {
     }
 
     private func resync() async {
+        await loadBlockedUsers()
         await loadConversations()
         await loadPendingApprovals()
         if let id = activeConversationId {
@@ -136,7 +141,60 @@ final class ChatService {
     // MARK: - Messages
 
     func messages(for conversationId: Int) -> [ChatMessage] {
-        messagesByConversation[conversationId] ?? []
+        (messagesByConversation[conversationId] ?? []).filter { !isHidden($0) }
+    }
+
+    // MARK: - Жалобы и блокировки
+
+    func isBlocked(_ userId: Int) -> Bool {
+        blockedUsers.contains { $0.id == userId }
+    }
+
+    /// Обычные сообщения заблокированного скрыты. Запросы на согласование
+    /// остаются: это рабочие операции компании.
+    private func isHidden(_ message: ChatMessage) -> Bool {
+        guard message.messageType == .text, let sender = message.senderId else { return false }
+        return isBlocked(sender)
+    }
+
+    func loadBlockedUsers() async {
+        let generation = sessionGeneration
+        guard let loaded = try? await APIService.shared.blockedUsers(),
+              generation == sessionGeneration else { return }
+        blockedUsers = loaded
+    }
+
+    /// Возвращают текст ошибки; `nil` — получилось.
+    func report(_ message: ChatMessage, reason: ReportReason) async -> String? {
+        do {
+            try await APIService.shared.reportMessage(id: message.id, reason: reason)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func block(userId: Int, name: String) async -> String? {
+        do {
+            try await APIService.shared.blockUser(id: userId)
+            if !isBlocked(userId) { blockedUsers.insert(BlockedUser(id: userId, name: name), at: 0) }
+            await loadConversations()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func unblock(userId: Int) async -> String? {
+        do {
+            try await APIService.shared.unblockUser(id: userId)
+            blockedUsers.removeAll { $0.id == userId }
+            await loadConversations()
+            if let id = activeConversationId { _ = await loadMessages(conversationId: id) }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// Возвращает, есть ли сообщения раньше; `nil` — загрузить не удалось.
@@ -583,6 +641,7 @@ final class ChatService {
     // MARK: - Private
 
     private func handleIncomingMessage(_ msg: ChatMessage) {
+        guard !isHidden(msg) else { return }
         appendMessage(msg, to: msg.conversationId)
         let isOwn = msg.senderId != nil && msg.senderId == currentUserId
         let isOpen = msg.conversationId == activeConversationId

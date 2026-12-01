@@ -23,6 +23,9 @@ struct ChatDetailView: View {
     @State private var pendingImages: [PendingImage] = []
     @State private var isSendingImages = false
     @State private var actionError: String?
+    @State private var reportTarget: ChatMessage?
+    @State private var blockTarget: BlockedUser?
+    @State private var showReportThanks = false
     @State private var photoPickerPresented = false
 
     struct PendingImage: Identifiable {
@@ -53,6 +56,7 @@ struct ChatDetailView: View {
                             current: msg
                         )
                         messageCell(for: msg)
+                            .contextMenu { moderationMenu(for: msg) }
                             .id(msg.id)
                     }
                 }
@@ -93,6 +97,9 @@ struct ChatDetailView: View {
                         Label("Запрос на согласование", systemImage: "checkmark.seal")
                     }
                     Divider()
+                    if let peer = directPeer {
+                        blockButton(for: peer)
+                    }
                     Button(role: .destructive) {
                         showClearChatConfirm = true
                     } label: {
@@ -118,6 +125,35 @@ struct ChatDetailView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Все сообщения будут удалены у всех участников канала. Сам канал останется.")
+        }
+        .confirmationDialog(
+            "Пожаловаться на сообщение",
+            isPresented: .init(get: { reportTarget != nil }, set: { if !$0 { reportTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: reportTarget
+        ) { message in
+            ForEach(ReportReason.allCases) { reason in
+                Button(reason.title) { report(message, reason: reason) }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { _ in
+            Text("Поддержка рассмотрит жалобу в течение 24 часов.")
+        }
+        .confirmationDialog(
+            "Заблокировать пользователя?",
+            isPresented: .init(get: { blockTarget != nil }, set: { if !$0 { blockTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: blockTarget
+        ) { user in
+            Button("Заблокировать", role: .destructive) { block(user) }
+            Button("Отмена", role: .cancel) {}
+        } message: { user in
+            Text("Вы не увидите сообщения «\(user.name)», личная переписка закроется для вас обоих. Запросы на согласование останутся. Разблокировать можно в настройках.")
+        }
+        .alert("Жалоба отправлена", isPresented: $showReportThanks) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Спасибо. Поддержка рассмотрит её в течение 24 часов.")
         }
         .sheet(isPresented: $showApprovalSheet) {
             NewApprovalRequestView(preselectedConversationId: conversation.id) { _ in
@@ -154,6 +190,59 @@ struct ChatDetailView: View {
         } message: {
             Text(actionError ?? "")
         }
+    }
+
+    // MARK: - Жалобы и блокировки
+
+    private var directPeer: BlockedUser? {
+        guard conversation.kind == "direct", let id = conversation.otherUserId else { return nil }
+        return BlockedUser(id: id, name: conversation.displayTitle)
+    }
+
+    @ViewBuilder
+    private func moderationMenu(for msg: ChatMessage) -> some View {
+        if !msg.isSystem, let sender = msg.senderId, sender != appState.user?.id {
+            Button {
+                reportTarget = msg
+            } label: {
+                Label("Пожаловаться", systemImage: "exclamationmark.bubble")
+            }
+            blockButton(for: BlockedUser(
+                id: sender,
+                name: msg.senderName.isEmpty ? "Пользователь" : msg.senderName
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private func blockButton(for user: BlockedUser) -> some View {
+        if chatService.isBlocked(user.id) {
+            Button {
+                Task { actionError = await chatService.unblock(userId: user.id) }
+            } label: {
+                Label("Разблокировать", systemImage: "person.crop.circle.badge.checkmark")
+            }
+        } else {
+            Button(role: .destructive) {
+                blockTarget = user
+            } label: {
+                Label("Заблокировать", systemImage: "person.crop.circle.badge.xmark")
+            }
+        }
+    }
+
+    private func report(_ message: ChatMessage, reason: ReportReason) {
+        Task {
+            if let error = await chatService.report(message, reason: reason) {
+                actionError = error
+            } else {
+                showReportThanks = true
+            }
+        }
+    }
+
+    private func block(_ user: BlockedUser) {
+        Task { actionError = await chatService.block(userId: user.id, name: user.name) }
     }
 
     // MARK: - Day grouping

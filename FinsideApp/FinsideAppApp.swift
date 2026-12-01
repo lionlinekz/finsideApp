@@ -36,6 +36,7 @@ struct FinsideAppApp: App {
                     handleDeepLink(url)
                 }
                 .onChange(of: appState.currentScreen) { _, screen in
+                    if screen == .main { AppDelegate.requestNotificationPermission() }
                     guard screen == .main,
                           let id = appState.pendingChatOpenConversationId else { return }
                     appState.pendingChatOpenConversationId = nil

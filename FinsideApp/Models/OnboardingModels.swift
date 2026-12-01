@@ -37,20 +37,9 @@ struct OnboardingTask: Identifiable {
 
     static let all: [OnboardingTask] = [
         OnboardingTask(
-            id: "telegram_subscribe",
-            title: "Подпишитесь на Telegram-канал",
-            subtitle: "Новости и обновления Finside",
-            icon: "paperplane.fill",
-            kind: .acknowledgment,
-            modalTitle: "Будьте в курсе",
-            modalMessage: "Подпишитесь на канал @finsidepro, чтобы не пропускать новости и обновления Finside.",
-            linkURL: AuthLinks.telegram,
-            linkLabel: "Открыть канал @finsidepro"
-        ),
-        OnboardingTask(
             id: "profile_info",
             title: "Расскажите о себе",
-            subtitle: "Имя, телефон и фото",
+            subtitle: "Имя и фамилия",
             icon: "person.text.rectangle.fill",
             kind: .profileForm,
             modalTitle: "",

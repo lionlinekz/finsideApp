@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// Задача онбординга «кто ты»: имя, фамилия, опциональное селфи и телефон.
+/// Задача онбординга «кто ты»: имя, фамилия, по желанию селфи и телефон.
 /// Сохраняется на сервер; по успеху вызывает `onDone`, который отмечает
 /// задачу выполненной в `AppState`.
 struct ProfileOnboardingFormView: View {
@@ -23,7 +23,7 @@ struct ProfileOnboardingFormView: View {
     @FocusState private var focusedField: ProfileOnboardingField?
 
     private var canSubmit: Bool {
-        !trimmedFirstName.isEmpty && !trimmedLastName.isEmpty && !trimmedPhone.isEmpty
+        !trimmedFirstName.isEmpty && !trimmedLastName.isEmpty
     }
 
     private var trimmedFirstName: String { firstName.trimmingCharacters(in: .whitespaces) }
@@ -172,7 +172,7 @@ struct ProfileOnboardingFormView: View {
             )
 
             ProfileField(
-                placeholder: "Телефон",
+                placeholder: "Телефон (необязательно)",
                 text: $phone,
                 field: .phone,
                 focus: $focusedField,

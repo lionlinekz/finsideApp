@@ -38,6 +38,11 @@ struct SettingsView: View {
                         Label("Конфиденциальность", systemImage: "lock")
                     }
                     .foregroundStyle(.primary)
+                    NavigationLink {
+                        BlockedUsersView()
+                    } label: {
+                        Label("Заблокированные", systemImage: "person.crop.circle.badge.xmark")
+                    }
                 }
 
                 if canManageBusiness {
