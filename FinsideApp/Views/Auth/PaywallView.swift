@@ -437,13 +437,6 @@ private struct PlanCard: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
                 }
 
                 Spacer(minLength: 0)
@@ -460,17 +453,13 @@ private struct PlanCard: View {
         .opacity(product == nil ? 0.5 : 1)
     }
 
-    /// Название и описание — из App Store Connect, чтобы совпадать с окном
-    /// оплаты Apple. Серверные plan.name/description — запасной вариант, пока
-    /// продукт не загрузился: в них тексты веб-тарифов, не про iOS.
+    /// Название — из App Store Connect, чтобы совпадать с окном оплаты Apple.
+    /// Описание продукта не показываем: «Ежемесячный платеж» ничего не говорит
+    /// о том, что получает пользователь, а что входит — в блоке ниже.
+    /// Серверный plan.name — запасной вариант, пока продукт не загрузился.
     private var title: String {
         if let name = product?.displayName, !name.isEmpty { return name }
         return plan.name
-    }
-
-    private var subtitle: String {
-        if let product { return product.description }
-        return ""
     }
 
     /// Срок подписки — тоже из App Store, а не из нашей базы.
