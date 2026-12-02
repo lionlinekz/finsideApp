@@ -24,6 +24,19 @@ struct HelpSupportView: View {
                 }
             }
 
+            Section {
+                Link(destination: AuthLinks.supportEmail) {
+                    Label("support@finside.kz", systemImage: "envelope")
+                }
+                Link(destination: AuthLinks.supportWhatsApp) {
+                    Label("WhatsApp: +7 777 795 79 53", systemImage: "phone.bubble")
+                }
+            } header: {
+                Text("Связаться с нами")
+            } footer: {
+                Text("Сюда же пишите о нарушениях в чатах. Жалобы рассматриваем в течение 24 часов.")
+            }
+
             if appState.user?.canManageBusinessSettings == true {
             Section {
                 Button(role: .destructive) {

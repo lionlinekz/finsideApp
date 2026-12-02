@@ -235,6 +235,8 @@ enum AuthLinks {
     static let terms = URL(string: "https://finside.pro/terms/")!
     static let privacy = URL(string: "https://finside.pro/static/docs/privacy_policy.pdf")!
     static let telegram = URL(string: "https://t.me/finsidepro")!
+    static let supportEmail = URL(string: "mailto:support@finside.kz")!
+    static let supportWhatsApp = URL(string: "https://wa.me/77777957953")!
 }
 
 // MARK: - Поле ввода
