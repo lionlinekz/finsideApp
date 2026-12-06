@@ -33,6 +33,7 @@ struct FinsideAppApp: App {
                     KeychainService.syncAccessTokenToAppGroupIfNeeded()
                 }
                 .onOpenURL { url in
+                    MetaAnalytics.handleOpen(url)
                     handleDeepLink(url)
                 }
                 .onChange(of: appState.currentScreen) { _, screen in

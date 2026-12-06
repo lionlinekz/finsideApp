@@ -195,6 +195,7 @@ final class AppState {
         do {
             let response = try await APIService.shared.verifyRegistrationOtp(email: email, code: code)
             user = response.user
+            MetaAnalytics.logCompletedRegistration()
             return true
         } catch {
             errorMessage = error.localizedDescription

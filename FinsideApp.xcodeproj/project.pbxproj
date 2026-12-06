@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		F1DE5A0A2F640A010000000A /* FinsideShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F1DE5A012F640A0100000001 /* FinsideShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F1DE5B032F640B0100000003 /* FacebookCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1DE5B022F640B0100000002 /* FacebookCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +71,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1DE5B032F640B0100000003 /* FacebookCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -123,6 +125,7 @@
 			);
 			name = FinsideApp;
 			packageProductDependencies = (
+				F1DE5B022F640B0100000002 /* FacebookCore */,
 			);
 			productName = FinsideApp;
 			productReference = 42B2C3842F63F08100AEFA80 /* FinsideApp.app */;
@@ -178,6 +181,9 @@
 			);
 			mainGroup = 42B2C37B2F63F08100AEFA80;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				F1DE5B012F640B0100000001 /* XCRemoteSwiftPackageReference "facebook-ios-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 42B2C3852F63F08100AEFA80 /* Products */;
 			projectDirPath = "";
@@ -355,9 +361,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = FinsideApp/FinsideApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				ENABLE_PREVIEWS = YES;
+				FACEBOOK_APP_ID = 1476676787146274;
+				FACEBOOK_CLIENT_TOKEN = 42e2193fa32c4a441daaf3282fdf9fe7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "FinsideApp-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Finside;
@@ -404,9 +412,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = FinsideApp/FinsideApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				ENABLE_PREVIEWS = YES;
+				FACEBOOK_APP_ID = 1476676787146274;
+				FACEBOOK_CLIENT_TOKEN = 42e2193fa32c4a441daaf3282fdf9fe7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "FinsideApp-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Finside;
@@ -451,7 +461,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = FinsideShareExtension/FinsideShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FinsideShareExtension/Info.plist;
@@ -484,7 +494,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = FinsideShareExtension/FinsideShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = 7TJ8838SRU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FinsideShareExtension/Info.plist;
@@ -543,6 +553,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		F1DE5B012F640B0100000001 /* XCRemoteSwiftPackageReference "facebook-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/facebook/facebook-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 19.0.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F1DE5B022F640B0100000002 /* FacebookCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1DE5B012F640B0100000001 /* XCRemoteSwiftPackageReference "facebook-ios-sdk" */;
+			productName = FacebookCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 42B2C37C2F63F08100AEFA80 /* Project object */;
 }
